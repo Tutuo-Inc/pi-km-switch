@@ -26,6 +26,7 @@ print("connected" if n in s["connected"] else
         IFS= read -r -t "$((end-SECONDS))" -p 'Six digits shown on that device (you have 30 seconds): ' digits || break
         if [[ $digits =~ ^[0-9]{6}$ ]] && printf 'passkey %s\n' "$digits" | ./km kmctl - >/dev/null; then
             echo 'Sent. Confirm on that device if it asks.'
+            end=$((end > SECONDS+20 ? end : SECONDS+20))
         else
             echo 'Not accepted. If the digits are gone, choose kmswitch on that device again.'
         fi

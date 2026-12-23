@@ -1,13 +1,14 @@
 # Design and limits
 
 Keep peripherals on the Mac so login and local input work with the Pi absent.
-At rest the app registers shortcuts and keeps SSH ready. It opens no input devices or event tap.
+At rest the app registers shortcuts and keeps SSH ready while the Pi is plugged in. It opens no input devices or event tap.
 During forwarding it reads physical HID values without exclusive access, ignores virtual devices
 and the Pi gadget, suppresses local delivery and pins the pointer. It restores Caps Lock and the input source on return.
+A device that disconnects has its keys released and joins again when it comes back.
 
 One SSH stream carries batches to a Unix socket. The daemon handles USB input and batches in one loop.
 Each switch releases the previous target and advances a generation checked on every event.
-Even the tail of a batch containing Caps Lock + 1 cannot loop back through the gadget.
+Keys from the Mac never act as hotkeys on the Pi, and none can loop back through the gadget.
 EOF or two seconds without a batch ends the feed. Nonblocking links merge motion and discard stale movement.
 Keyboard reports fit six ordinary keys plus modifiers. Mouse reports have five buttons, 16-bit X/Y and two wheels.
 

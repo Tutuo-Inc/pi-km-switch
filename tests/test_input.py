@@ -32,6 +32,9 @@ def test_caps_and_pair():
     r, frames, _, pairs = setup_router()
     r.key('a', 58, 1, 0)
     r.key('a', 58, 0, 0)
+    r.tick(.1)
+    assert [b[2][2] for b in frames] == [57]
+    r.tick(.3)
     assert [b[2][2] for b in frames] == [57, 0]
     frames.clear()
     r.key('a', 58, 1, 0)
@@ -148,7 +151,7 @@ def test_tap_retries_without_crossing_slots():
     r.key('d',58,0,0)
     blocked.clear()
     r.tick(.01)
-    r.tick(.02)
+    r.tick(.3)
     assert [b[2][2] for b in frames] == [57,0]
     blocked.add(1)
     r.key('d',58,1,1)

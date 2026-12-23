@@ -1,5 +1,6 @@
-# Linux input key names. Slots in order 1..5.
+# Slots 1 to 5. The key next to the space bar acts as Command (true, for a Mac) or as Alt (false, for a PC).
 swap_alt_gui = [true, true, true, false, false]
+# For a keyboard plugged into the Pi. Linux input key names.
 [hotkeys]
 prefix = "KEY_CAPSLOCK"
 slots = ["KEY_1", "KEY_2", "KEY_3", "KEY_4", "KEY_5"]

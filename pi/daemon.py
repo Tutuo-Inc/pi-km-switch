@@ -57,27 +57,23 @@ class Router:
         if dev == self.leader or (self.timer and self.timer[0][0] == dev) or any(d == dev for d, _ in self.held):
             self.reset()
 
-    def key(self, dev, code, down, now, connected=None):
+    def key(self, dev, code, down, now, hotkeys=True):
         if down == 2:
             return
         item = dev, code
-        if code == self.prefix:
+        if hotkeys and code == self.prefix:
             if down and self.leader is None:
                 self.leader, self.tap = dev, True
             elif not down and self.leader == dev:
                 self.leader = self.timer = None
                 if self.tap:
-                    self.tap_until = now + .05
+                    self.tap_until = now + .2  # macOS ignores a shorter Caps Lock press
                     self.flush_keys()
-                    self.flush()
             return
-        if down and self.leader is not None:
+        if hotkeys and down and self.leader is not None:
             self.tap = False
             if code in self.slots or code == self.back:
-                target = self.previous if code == self.back else self.slots.index(code)+1
-                if connected is not None and target != 1 and target not in connected:
-                    return target
-                self.switch(target)
+                self.switch(self.previous if code == self.back else self.slots.index(code)+1)
                 return
             if code == self.pairkey:
                 self.timer = (item, now + 2)
@@ -116,9 +112,6 @@ class Router:
             for rid in tuple(self.dirty - self.pending[self.slot]):
                 if self.send(self.slot, rid, bodies[rid]):
                     self.dirty.remove(rid)
-                    if rid == 1 and self.tap_until:
-                        self.tap_until = None
-                        self.dirty.add(1)
                     if rid == 2:
                         self.motion = [0]*4
 
@@ -128,6 +121,7 @@ class Router:
             self.pair()
         if self.tap_until and now >= self.tap_until:
             self.tap_until = None
+            self.dirty.add(1)
         if any(self.motion) and now - self.last_move > .05:
             self.motion = [0]*4
         if any(self.motion) and now >= self.next_move:

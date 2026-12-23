@@ -15,7 +15,6 @@ private let translations = [
     "Cannot connect to Pi": "无法连接树莓派",
     "Cannot read input": "键鼠读取失败",
     "Capture disabled": "系统已停用拦截",
-    "Input device disconnected": "键鼠已断开",
     "Input queue full": "传输拥堵",
     "Input → ": "键鼠 → ",
     "KM Switch ready": "键鼠切换已就绪",
@@ -43,7 +42,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // If AppKit stops servicing the tap, let the OS reclaim it and launchd restart us.
     var watchdog: DispatchSourceTimer?
     var lastReturn = -1.0, checked = 0.0
-    var slot = 1, last = 3
+    var slot = 1, last = 2
     var banner: NSPanel?, timer: Timer?
     var locked = false, inactive = false, asleep = false
 
@@ -92,7 +91,6 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         prepare()
-        refreshNames()
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in self.prepare() }
         // Accessibility covers listening too. Ask for Input Monitoring only if it turns out not to.
         let trusted = AXIsProcessTrusted()
@@ -119,10 +117,22 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // SSH takes up to a second to connect. Keep an idle link ready so a switch takes effect at once.
     // Its far end waits for the first byte before it talks to the daemon.
     func prepare() {
-        if link == nil && !asleep && standby?.alive != true { standby = Link() }
+        guard link == nil, !asleep, standby?.alive != true, attached else { return }
+        standby = Link()
+        refreshNames()
     }
 
-    func menuWillOpen(_ menu: NSMenu) { refreshNames() }
+    // Without its cable the Pi is not there. Do not ask for it on whatever network this Mac is on.
+    var attached: Bool {
+        let match = IOServiceMatching("IOUSBHostDevice") as NSMutableDictionary
+        match["idVendor"] = gadget.vendor
+        match["idProduct"] = gadget.product
+        let pi = IOServiceGetMatchingService(kIOMainPortDefault, match)
+        defer { IOObjectRelease(pi) }
+        return pi != 0
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { if attached { refreshNames() } }
 
     func refreshNames() {
         DispatchQueue.global().async {
@@ -140,6 +150,9 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let label = state.hosts[String(n)]?.last ?? ""
                     self.names[n] = label.isEmpty ? ui("Slot ") + String(n) : label
                     self.item.menu?.item(withTag: n)?.title = "\(n)  \(self.names[n])"
+                }
+                if state.hosts[String(self.last)] == nil {
+                    self.last = state.hosts.keys.compactMap { Int($0) }.min() ?? 2
                 }
             }
         }
@@ -206,7 +219,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if link == nil {
-            link = standby?.alive == true ? standby : Link()
+            link = standby?.alive == true ? standby : attached ? Link() : nil
             standby = nil
             guard link != nil else { show(ui("Cannot connect to Pi")); return }
             let t = Timer(timeInterval: 0.004, repeats: true) { _ in self.tick() }

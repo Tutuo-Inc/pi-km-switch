@@ -39,6 +39,12 @@ struct Encoder {
         route.switched()
         input(button, 0)
         if route.dirty { exit(7) }
+        input(button, 1)
+        route.gone(1, 0) // asleep with the button down
+        if route.packet(0,0,0).count != 16 { exit(9) }
+        route.gone(1, 0)
+        input(button, 0)
+        if route.dirty { exit(10) }
 
         for slot in [3,4] {
             let epoch = UInt32(slot - 2)

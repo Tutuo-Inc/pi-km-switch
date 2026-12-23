@@ -7,7 +7,7 @@ def test_media(monkeypatch, tmp_path):
     part = dict(DeviceIdentifier='disk1s1', VolumeName='bootfs', MountPoint=str(tmp_path),
                 FilesystemType='msdos', ParentWholeDisk='disk1', WritableVolume=True)
     drive = dict(DeviceIdentifier='disk1', WholeDisk=True, VirtualOrPhysical='Physical',
-                 RemovableMedia=True, WritableMedia=True, TotalSize=1, BusProtocol='USB', Internal=False)
+                 RemovableMedia=True, WritableMedia=True, TotalSize=1, BusProtocol='USB')
     parts = []
     def query(op, flag, *args):
         if op == 'list':
@@ -19,13 +19,8 @@ def test_media(monkeypatch, tmp_path):
             prepare.find()
     parts = [part]
     assert prepare.find()[0] == tmp_path
-    drive['Internal'] = True
-    with pytest.raises(SystemExit):
-        prepare.find()
-    drive['BusProtocol'] = 'Secure Digital'
-    assert prepare.find()[0] == tmp_path
     for field, bad in [('RemovableMedia', False), ('VirtualOrPhysical', 'Virtual'),
-                       ('BusProtocol', 'PCI'), ('WritableMedia', False)]:
+                       ('WritableMedia', False)]:
         with monkeypatch.context() as patch:
             patch.setitem(drive, field, bad)
             with pytest.raises(SystemExit):
@@ -49,6 +44,12 @@ def test_provision(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         prepare.fresh(card)
     (card/'user-data').write_text('#cloud-config')
+    stock = (card/'cmdline.txt').read_text()
+    for changed in (stock.replace(' resize', ''), stock+' cfg80211.ieee80211_regdom=US'):
+        (card/'cmdline.txt').write_text(changed)
+        with pytest.raises(SystemExit):
+            prepare.fresh(card)
+    (card/'cmdline.txt').write_text(stock+' quiet')
     data = prepare.files(prepare.fresh(card), tmp_path)
     assert (tmp_path/'id_ed25519').read_bytes() not in data['user-data']
     assert (tmp_path/'id_ed25519.pub').read_bytes().strip() in data['user-data']

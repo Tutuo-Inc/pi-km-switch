@@ -126,6 +126,7 @@ class Radio:
             raise ValueError
         self.bus.send(Message.new_method_return(self.prompt, 'u', [number]))
         self.prompt, self.number, self.count = None, 0, 0
+        self.deadline = max(self.deadline, time.monotonic()+15)  # let this one finish
 
     async def sync(self):
         objs, = await self.call('/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects')
@@ -133,6 +134,13 @@ class Radio:
             self.address = own.value
         self.bonded = {address(p) for p, obj in objs.items() if p.startswith(ADAPTER+'/dev_')
                        and (b := obj.get('org.bluez.Device1', {}).get('Bonded')) and b.value}
+        if self.window and self.candidate in self.bonded and not self.prompt:
+            if self.r.slot == self.window:
+                self.r.reset()
+            self.hosts[self.window] = [self.candidate, self.label]
+            self.save()
+            self.retry[self.window] = time.monotonic()+2
+            self.window = None
         if self.window and time.monotonic() >= self.deadline:
             self.window = None
         if self.window and not self.registered:
@@ -141,13 +149,6 @@ class Radio:
             await self.call('/org/bluez', AGENT, 'RequestDefaultAgent', 'o', ['/km'])
             await self.prop('Pairable', True)
             await self.prop('Discoverable', True)
-        if self.window and self.candidate in self.bonded and not self.prompt:
-            if self.r.slot == self.window:
-                self.r.reset()
-            self.hosts[self.window] = [self.candidate, self.label]
-            self.save()
-            self.retry[self.window] = time.monotonic()+2
-            self.window = None
         if not self.window and self.registered:
             self.prompt = self.candidate = None
             self.number = self.count = 0

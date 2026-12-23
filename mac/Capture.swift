@@ -3,6 +3,9 @@ import Carbon
 import IOKit.hid
 import IOKit.hidsystem
 
+// How the Pi shows up on USB, see pi/gadget.sh.
+let gadget = (vendor: 0x1d6b, product: 0x0104)
+
 func permission() -> String? {
     if !AXIsProcessTrusted() { return ui("Allow KM Switch in Privacy & Security → Accessibility") }
     if IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) != kIOHIDAccessTypeGranted {
@@ -35,9 +38,7 @@ final class Capture {
         }
         IOHIDManagerSetDeviceMatchingMultiple(manager, matches as CFArray)
         IOHIDManagerRegisterDeviceMatchingCallback(manager, { _,_,_,dev in app.capture?.add(dev) }, nil)
-        IOHIDManagerRegisterDeviceRemovalCallback(manager, { _,_,_,dev in
-            if app.capture?.devices.contains(dev) == true { app.home(ui("Input device disconnected")) }
-        }, nil)
+        IOHIDManagerRegisterDeviceRemovalCallback(manager, { _,_,_,dev in app.capture?.remove(dev) }, nil)
         IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         guard IOHIDManagerOpen(manager, 0) == 0 else { return false }
         for dev in IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> ?? [] { add(dev) }
@@ -46,8 +47,7 @@ final class Capture {
         guard devices.contains(where: { dev in
                   guard let elements = IOHIDDeviceCopyMatchingElements(dev, letter, 0) else { return false }
                   return CFArrayGetCount(elements) > 0
-              }),
-              devices.contains(where: { IOHIDDeviceConformsTo($0,1,2) }) else { return false }
+              }) else { return false }
 
         // Only releases already owed to local applications may pass the tap.
         for key: CGKeyCode in 0...127 where CGEventSource.keyState(.hidSystemState, key: key) {
@@ -109,11 +109,11 @@ final class Capture {
         func prop(_ name: String) -> AnyObject? { IOHIDDeviceGetProperty(dev, name as CFString) }
         guard !devices.contains(dev), let transport = prop("Transport") as? String,
               !transport.isEmpty, transport != "Virtual", prop("VirtualHIDevice") as? Bool != true,
-              !(prop("VendorID") as? Int == 0x1d6b && prop("ProductID") as? Int == 0x0104),
+              !(prop("VendorID") as? Int == gadget.vendor && prop("ProductID") as? Int == gadget.product),
               IOHIDDeviceOpen(dev, 0) == 0 else { return }
         devices.append(dev)
         IOHIDDeviceRegisterInputValueCallback(dev, { _,result,_,value in
-            guard result == 0 else { app.home(ui("Cannot read input")); return }
+            guard result == 0 else { app.lost(ui("Cannot read input")); return }
             let d = IOHIDElementGetDevice(IOHIDValueGetElement(value))
             guard app.returningUntil == nil, let c = app.capture, let link = app.link, c.devices.contains(d),
                   IOHIDValueGetTimeStamp(value) >= c.began
@@ -137,15 +137,27 @@ final class Capture {
         IOHIDDeviceScheduleWithRunLoop(dev, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
     }
 
+    // Wireless keyboards and mice leave when they sleep and return through add().
+    // Forwarding goes on, and the tap keeps their first strokes away from this Mac.
+    func remove(_ dev: IOHIDDevice) {
+        guard let i = devices.firstIndex(of: dev) else { return }
+        let gone = devices.remove(at: i)
+        app.link?.routing.gone(UInt(bitPattern: Unmanaged.passUnretained(gone).toOpaque()),
+                               ProcessInfo.processInfo.systemUptime)
+        release(gone)
+    }
+
+    private func release(_ dev: IOHIDDevice) {
+        IOHIDDeviceUnscheduleFromRunLoop(dev, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+        IOHIDDeviceClose(dev, 0)
+    }
+
     func stop() {
         if let tap { CFMachPortInvalidate(tap) }
         CGAssociateMouseAndMouseCursorPosition(1) // Ends the short freeze after a warp.
         IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         IOHIDManagerClose(manager, 0)
-        for dev in devices {
-            IOHIDDeviceUnscheduleFromRunLoop(dev, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
-            IOHIDDeviceClose(dev, 0)
-        }
+        devices.forEach(release)
         if system != 0 {
             if source != nil { IOHIDSetModifierLockState(system, Int32(kIOHIDCapsLockState), caps) }
             IOServiceClose(system)

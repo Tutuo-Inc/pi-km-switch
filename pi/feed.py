@@ -29,10 +29,8 @@ def translate(packet, write):
 async def serve(reader, writer, router, radio):
     device = object()
     moved = False
-    refused = 0
 
     def write(kind, code, value):
-        nonlocal refused
         if router.generation != generation or router.slot == 1 or router.slot not in radio.links:
             return
         if radio.prompt:
@@ -41,7 +39,8 @@ async def serve(reader, writer, router, radio):
         elif kind == 2:
             router.relative(code, value)
         else:
-            refused = router.key(device, code, value, time.monotonic(), connected) or refused
+            # The Mac has its own hotkeys. Caps Lock from there is just Caps Lock.
+            router.key(device, code, value, time.monotonic(), hotkeys=False)
 
     if router.feeding:
         return

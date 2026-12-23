@@ -46,7 +46,9 @@ def test_bond_window_and_no_passkey_leak(tmp_path, monkeypatch, capfd, caplog):
             bt.answer(1)  # nobody is asking any more
         bt.agent(agent('Cancel'))
         assert bt.agent(request) is True
+        bt.deadline = radio.time.monotonic() + 1
         bt.answer(42)  # pair.sh hands over what the computer shows
+        assert bt.deadline > radio.time.monotonic() + 10
         assert bt.bus.send.call_args.args[0].body == [42] and not bt.prompt
         assert '123456' not in str(bt.status())
         await bt.sync()
@@ -54,6 +56,7 @@ def test_bond_window_and_no_passkey_leak(tmp_path, monkeypatch, capfd, caplog):
         bt.r.switch(2)
         bt.r.key('dev',30,1,0)
         bt.call.return_value = [{DEV: {'org.bluez.Device1': {'Bonded': Variant('b', True)}}}]
+        bt.deadline = 0  # it bonds just as the window closes
         await bt.sync()
         assert not bt.window and not bt.r.held and bt.hosts == {2:[ADDR,'mac']}
         assert '123456' not in radio.STATE.read_text()

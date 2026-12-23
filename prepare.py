@@ -29,18 +29,15 @@ def find():
     p = disk('info', '-plist', mount)
     drive = p['ParentWholeDisk']
     d = disk('info', '-plist', drive)
-    bus = d['BusProtocol']
-    # Internal describes the reader on a built-in SD slot.
     if not (re.fullmatch('disk[0-9]+', drive) and d['DeviceIdentifier'] == drive
             and d['WholeDisk'] is True and d['VirtualOrPhysical'] == 'Physical'
-            and type(d['Internal']) is bool and type(d['TotalSize']) is int and d['TotalSize'] > 0
+            and type(d['TotalSize']) is int and d['TotalSize'] > 0
             and d['RemovableMedia'] is True and d['WritableMedia'] is True
-            and (bus == 'Secure Digital' or bus == 'USB' and d['Internal'] is False)
             and p['DeviceIdentifier'] == parts[0]['DeviceIdentifier'] == drive+'s1'
             and Path(mount).is_absolute() and p['MountPoint'] == mount and p['FilesystemType'] == 'msdos'
             and p['VolumeName'] == 'bootfs' and p['WritableVolume'] is True):
-        sys.exit('Use a writable removable SD card in an SD or external USB reader.')
-    return Path(mount), drive, bus, d['TotalSize']
+        sys.exit('Use a writable SD card in a card reader.')
+    return Path(mount), drive, d['BusProtocol'], d['TotalSize']
 
 
 def fresh(root):
@@ -49,10 +46,12 @@ def fresh(root):
                 if s.strip() and not s.lstrip().startswith('#')]
     cfg = (root/'config.txt').read_bytes()
     issue = (root/'issue.txt').read_text()
+    boot = (root/'cmdline.txt').read_text().split()
     if not (issue.startswith('Raspberry Pi reference ') and issue.strip().endswith('stage2')
-            and re.fullmatch(r'console=serial0,115200 console=tty1 root=PARTUUID=[0-9a-fA-F]{8}-02 '
-                             r'rootfstype=ext4 fsck.repair=yes rootwait resize', (root/'cmdline.txt').read_text().strip())
-            and 'arm_64bit=1' in active('config.txt') and cfg.rstrip().endswith(b'[all]')
+            # The first start removes "resize". Imager's customisation adds words of its own.
+            and 'resize' in boot and any(re.fullmatch('root=PARTUUID=[0-9a-fA-F]{8}-02', w) for w in boot)
+            and not any(w.startswith(('init=', 'systemd.', 'ds=', 'cfg80211.')) for w in boot)
+            and 'arm_64bit=1' in active('config.txt')
             and not any(line.startswith(('include', 'kernel=', 'initramfs ', 'cmdline=', 'arm_64bit=0'))
                         for line in active('config.txt'))
             and active('meta-data') == ['dsmode: local', 'instance_id: rpios-image']

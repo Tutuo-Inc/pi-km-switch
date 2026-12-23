@@ -68,13 +68,20 @@ def run(data, *, initial=1, timeout=False):
 
 
 def test_slot_fence_and_disconnect():
-    data = batch(0, 0, 4) + batch(0, 2) + batch(0, 3) + batch(1, 0, 57, 31)
-    data += batch(1, 0, 57, 33, 4) + batch(1, 0, 5) + batch(2, 0, 57, 30, 6) + batch(3, 0, 7)
+    data = batch(0, 0, 4) + batch(0, 2) + batch(0, 3) + batch(0, 0, 5)
+    data += batch(1, 4) + batch(1, 3) + batch(1, 0, 6) + batch(2, 2)
     replies, frames = run(data)
-    assert [s[1] for s, _ in replies] == [1,1,3,3,4,4,1,1]
-    assert [s[3] for s, _ in replies] == [0,2,0,2,0,0,0,0]
+    assert [s[1] for s, _ in replies] == [1,1,3,3,4,4,4,4]
+    assert [s[3] for s, _ in replies] == [0,2,0,0,0,0,0,2]
     assert all(body == hid.EMPTY[rid] for _, sent in replies for n, rid, body in sent)
-    assert not frames
+    assert set(frames) == {(4,i,b) for i,b in hid.EMPTY.items()}
+
+
+def test_caps_lock_from_the_mac_is_only_a_key():
+    replies, _ = run(batch(0, 3) + batch(1, 0, 57, 33, 19))  # Caps Lock, 4, P
+    status, sent = replies[1]
+    assert status == (1, 3, 24, 0)
+    assert set([body for _, rid, body in sent if rid == 1][-1][2:]) == {57, 33, 19, 0}
 
 
 @pytest.mark.parametrize('timeout', [False, True])

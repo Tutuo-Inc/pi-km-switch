@@ -21,3 +21,4 @@ systemctl enable --now km-gadget.service
 if [ "${1-}" != --update ]; then systemctl restart bluetooth; fi
 systemctl enable km-switch.service
 systemctl restart km-switch.service
+sync  # the next step may be to unplug the board

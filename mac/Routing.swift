@@ -74,6 +74,11 @@ struct Routing {
         return nil
     }
 
+    // A device that left can no longer report its releases.
+    mutating func gone(_ device: UInt, _ now: Double) {
+        for k in held.keys where held[k]?.contains(device) == true { _ = input(device, k, 0, now) }
+    }
+
     mutating func packet(_ generation: UInt32, _ target: Int, _ now: Double) -> [UInt8] {
         var bytes = withUnsafeBytes(of: generation.bigEndian) { Array($0) }
         // Same-slot requests do not reset Router. Keep all outstanding releases

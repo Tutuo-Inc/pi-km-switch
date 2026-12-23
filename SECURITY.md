@@ -12,7 +12,7 @@ Treat the switch as one keyboard for all your computers. Use it only between com
 ## What is protected
 
 - **Bluetooth.** A computer can pair only during a two-minute window that you open, and only with the six digits it shows. Outside that window the Pi is not discoverable. Every connection must be authenticated and encrypted with a 16-byte key, or it is refused.
-- **Network.** Wi-Fi is off and the Ethernet port is not used. The Pi talks to the Mac over the USB cable alone. SSH accepts only the key made for this Pi, and the Mac checks the Pi's host key from the first connection on. Leave Internet Sharing off.
+- **Network.** Wi-Fi is off and the Ethernet port is not used. The Pi talks to the Mac over the USB cable alone. SSH accepts only the key made for this Pi, and the Mac checks the Pi's host key from the first connection on. The app looks for the Pi only while it is plugged in. Leave Internet Sharing off.
 - **On the Pi.** The service that handles your input runs in a systemd sandbox without network access. The everyday account can send it commands and install updates, nothing more. Installing an update is as powerful as root, because the update is the code that runs.
 - **Keystrokes.** They are handled in memory. Nothing logs or stores them, not even in error messages, and core dumps are off.
 
