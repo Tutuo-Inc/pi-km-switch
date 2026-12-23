@@ -52,6 +52,14 @@ struct PointerCheck {
         expect(same(pointer.read(button(.rightMouseDown, 1), natural: false), [(9, 2, 1)]), 7)
         expect(same(pointer.read(button(.otherMouseDown, 7), natural: false), [(9, 8, 1)]), 8)
         expect(pointer.read(button(.otherMouseDown, 8), natural: false).isEmpty, 9)
+        // Back and forward can switch computers. The middle button cannot, nor can software.
+        expect(Pointer.side(button(.otherMouseDown, 3)) == -1, 21)
+        expect(Pointer.side(button(.otherMouseDown, 4)) == 1, 22)
+        expect(Pointer.side(button(.otherMouseUp, 3)) == 0 && Pointer.side(button(.otherMouseUp, 4)) == 0, 23)
+        expect(Pointer.side(button(.otherMouseDown, 2)) == nil && Pointer.side(button(.leftMouseDown, 0)) == nil, 24)
+        let posted = button(.otherMouseDown, 4)
+        posted.setIntegerValueField(.eventSourceUnixProcessID, value: 42)
+        expect(Pointer.side(posted) == nil, 25)
         // Keys and other events do not reach the pointer.
         let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
         expect(pointer.read(key, natural: false).isEmpty, 10)

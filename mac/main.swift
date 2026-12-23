@@ -20,6 +20,7 @@ private let translations = [
     "KM Switch ready": "键鼠切换已就绪",
     "Local": "本机",
     "Mac locked or asleep": "本机已锁定或休眠",
+    "No computer connected": "没有已连接的电脑",
     "Pi disconnected": "树莓派连接中断",
     "Pi selected this Mac": "树莓派切回本机",
     "Pi timed out": "树莓派连接超时",
@@ -28,6 +29,7 @@ private let translations = [
     "Secure input enabled": "安全输入已开启",
     "Session changed": "用户已切换",
     "Shortcut already in use": "快捷键冲突",
+    "Side buttons switch computers": "鼠标侧键切换电脑",
     "Sleeping": "电脑休眠",
     "Slot ": "位置 ",
     "Target changed": "目标已变化",
@@ -45,6 +47,11 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var slot = 1, last = 2
     var banner: NSPanel?, timer: Timer?
     var locked = false, inactive = false, asleep = false
+    // Optional: back and forward on a mouse walk through the computers.
+    var sideButtons = UserDefaults.standard.bool(forKey: "sideButtons")
+    var sideTap: CFMachPort?
+    var sidePressed = Set<Int64>()
+    var steps = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -54,6 +61,9 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.tag = n
         }
         menu.addItem(.separator())
+        let side = menu.addItem(withTitle: ui("Side buttons switch computers"), action: #selector(toggleSide), keyEquivalent: "")
+        side.target = self
+        side.state = sideButtons ? .on : .off
         menu.addItem(withTitle: ui("Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.delegate = self
         item.menu = menu
@@ -91,7 +101,11 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         prepare()
-        Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in self.prepare() }
+        watchSide()
+        Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
+            self.prepare()
+            self.watchSide()
+        }
         // Accessibility covers listening too. Ask for Input Monitoring only if it turns out not to.
         let trusted = AXIsProcessTrusted()
         if !trusted {
@@ -107,6 +121,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.item.button?.toolTip = missing
             if missing == nil {
                 timer.invalidate()
+                self.watchSide()
                 self.show(ui("KM Switch ready"))
             } else if !trusted && AXIsProcessTrusted() {
                 exit(75) // This process may keep its old answer; launchd starts a fresh one.
@@ -205,6 +220,50 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func selectSlot(_ sender: NSMenuItem) { choose(sender.tag) }
 
+    @objc func toggleSide(_ sender: NSMenuItem) {
+        sideButtons.toggle()
+        sender.state = sideButtons ? .on : .off
+        UserDefaults.standard.set(sideButtons, forKey: "sideButtons")
+        watchSide()
+    }
+
+    // At rest this tap sees middle and side clicks, nothing else. While forwarding, Capture's tap goes first.
+    func watchSide() {
+        if let sideTap {
+            if sideButtons {
+                CGEvent.tapEnable(tap: sideTap, enable: true)
+                if CGEvent.tapIsEnabled(tap: sideTap) { return }
+            }
+            CFMachPortInvalidate(sideTap)
+        }
+        sideTap = nil
+        guard sideButtons, let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+            options: .defaultTap, eventsOfInterest: [CGEventType.otherMouseDown, .otherMouseUp].reduce(0) { $0 | 1 << $1.rawValue },
+            callback: { _,type,event,_ in
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { app.watchSide() }
+                else if app.side(event) { return nil }
+                return Unmanaged.passUnretained(event)
+            }, userInfo: nil) else { return }
+        sideTap = tap
+        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+    }
+
+    // True keeps the click from every other program. Without the Pi the buttons keep their usual job.
+    func side(_ event: CGEvent) -> Bool {
+        guard let d = Pointer.side(event) else { return false }
+        let button = event.getIntegerValueField(.mouseEventButtonNumber)
+        if d == 0 { // A release goes where its press went.
+            guard sidePressed.remove(button) != nil else { return false }
+            capture?.localButtons.remove(button)
+            return true
+        }
+        guard sideButtons, link != nil || attached else { return false }
+        sidePressed.insert(button)
+        // On the way back to this Mac a press does nothing.
+        if returningUntil == nil { DispatchQueue.main.async { self.step(d) } }
+        return true
+    }
+
     var unsafeReason: String? {
         if locked || inactive || asleep { return ui("Mac locked or asleep") }
         if IsSecureEventInputEnabled() { return ui("Secure input enabled") }
@@ -215,21 +274,37 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if returningUntil != nil { home(""); return }
         let n = requested == 0 ? (link == nil ? last : 1) : requested
         if n == 1 { home(""); return }
+        guard let l = open() else { return }
+        steps = 0
+        l.target = n
+    }
+
+    func step(_ d: Int) {
+        guard returningUntil == nil else { return }
+        let fresh = link == nil
+        guard let l = open() else { return }
+        if fresh { (l.target, steps) = (1, 0) }
+        // The first status tells which computers are connected. Until then count.
+        guard let s = l.status else { steps += d; return }
+        choose(s.walk(from: l.target != 0 ? l.target : l.switching != 0 ? l.switching : slot, d))
+    }
+
+    func open() -> Link? {
         if let reason = unsafeReason ?? permission() {
             if link != nil { home(reason) } else { show(reason) }
-            return
+            return nil
         }
         if link == nil {
             let plugged = attached
             if !plugged { standby?.close() } // It outlives the cable by some seconds.
             link = !plugged ? nil : standby?.alive == true ? standby : Link()
             standby = nil
-            guard link != nil else { show(ui("Cannot connect to Pi")); return }
+            guard link != nil else { show(ui("Cannot connect to Pi")); return nil }
             let t = Timer(timeInterval: 0.004, repeats: true) { _ in self.tick() }
             RunLoop.main.add(t, forMode: .common)
             timer = t
         }
-        link?.target = n
+        return link
     }
 
     func tick() {
@@ -253,7 +328,10 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if l.generation != s.generation { l.routing.switched() }
             l.generation = s.generation
             if first {
-                if !s.connected(l.target) { home(names[l.target] + ui(" offline")) }
+                l.target = s.walk(from: l.target, steps)
+                steps = 0
+                if l.target == 1 { home(s.mask == 0 ? ui("No computer connected") : "") }
+                else if !s.connected(l.target) { home(names[l.target] + ui(" offline")) }
                 return
             }
             if s.refused != 0 { lost(names[s.refused] + ui(" offline")); return }

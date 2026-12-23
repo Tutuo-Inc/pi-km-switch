@@ -2,7 +2,7 @@
 
 ## Where input goes
 
-Leave the keyboard and mouse on the Mac so login and local input work with the Pi unplugged. At rest the app registers shortcuts but opens no input devices or event tap. SSH setup can take a second, so the app keeps a connection ready when it detects the USB gadget. The relay waits for the first byte before contacting the daemon.
+Leave the keyboard and mouse on the Mac so login and local input work with the Pi unplugged. At rest the app registers shortcuts and opens no input devices. If side buttons switch computers, an event tap for middle and side clicks stays open. It sees nothing else. SSH setup can take a second, so the app keeps a connection ready when it detects the USB gadget. The relay waits for the first byte before contacting the daemon.
 
 While forwarding, the app reads physical HID devices without taking exclusive control. It skips virtual devices and the Pi gadget. An event tap blocks local delivery and pins the pointer by warping it back. A disappearing device releases its keys and rejoins on return. On a normal return the app restores Caps Lock and the input source.
 
@@ -10,7 +10,7 @@ Raw keys precede macOS modifier remapping. The tap also catches the two shortcut
 
 ## Touch surfaces
 
-While an `AppleMultitouchDevice` is present, macOS interprets touch data. The tap supplies movement and buttons for every pointer. Ignoring those raw HID fields avoids duplicates. Cursor deltas include our warps, so [Pointer.swift](../mac/Pointer.swift) reads unaccelerated fields 170 and 171. It ignores software events with a nonzero source process ID. After a warp macOS ignores pointing devices for 0.25 seconds, so the tap ends that pause every time.
+While an `AppleMultitouchDevice` is present, macOS interprets touch data. The tap supplies movement and buttons for every pointer. Ignoring those raw HID fields avoids duplicates. Cursor deltas include our warps, so [Pointer.swift](../mac/Pointer.swift) reads unaccelerated fields 170 and 171. It ignores software events with a nonzero source process ID. After a warp macOS can freeze the pointer for 0.25 seconds, so the tap ends that every time. On macOS 27.2 touch events kept arriving with or without this.
 
 Ordinary wheels still use raw HID. For continuous scrolling, undo natural scrolling, accumulate ten points per wheel step and keep the remainder. Reverse the horizontal sign because [Apple’s driver](https://github.com/apple-oss-distributions/IOHIDFamily/blob/main/IOHIDFamily/IOHIDEventDriver.cpp) negates AC Pan, where positive means right.
 

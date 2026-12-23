@@ -14,7 +14,7 @@ You need an awake, unlocked Mac, a Raspberry Pi 4B, a microSD card (16 GB or lar
 
 - **Tested on one desk.** Pi 4B rev 1.4 (4 GB), macOS 26.7, Bluetooth keyboard and Logitech Bluetooth mouse. Three targets together (macOS 15.8, macOS 27.2, Windows 11) reconnected after link loss and Pi restart. The 15.8 Mac also reconnected after its own restart.
 - **Untested.** Imager and `./prepare.py` on a physical card (a copy of the image prepared with the same code booted twice on a real Pi 4B), Pi 5, Zero, a fourth target, iPad, wake from sleep and the built-in MacBook keyboard.
-- **Implemented, awaiting hardware tests.** Apple trackpads and Magic Mouse support movement, clicks and two-finger scrolling in wheel steps. Other gestures are unavailable.
+- **Partly tested.** The app’s decoder read movement, clicks and two-finger scrolling correctly from a MacBook trackpad on macOS 27.2. Forwarding them to another computer and Magic Mouse are untested. Scrolling moves in wheel steps. Other gestures are unavailable.
 
 Use any number of wired, USB receiver or Bluetooth keyboards and mice together. All keys pass through, including international and media keys, plus up to eight mouse buttons. Hold up to six ordinary keys plus modifiers.
 
@@ -35,6 +35,8 @@ Apple’s top row sends F1–F12. Fn/Globe and macOS Modifier Keys changes don�
 ## Switch
 
 Hold **Control + Option** and press **2–5** for a target, **1** for this Mac or **Tab** to switch between this Mac and the last target. Wireless devices resume on the same target after sleeping.
+
+To switch with a mouse, turn on **Side buttons switch computers** in the menu. Forward selects the next connected computer and Back the previous one, this Mac included. While the Pi is plugged in, they no longer go back and forward in any program.
 
 A keyboard and mouse plugged directly into the Pi should work without the app. Hold Caps Lock and press 1–5. This has only been tested with simulated devices.
 

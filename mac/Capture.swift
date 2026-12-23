@@ -94,6 +94,7 @@ final class Capture {
                     if !c.holding() { app.home(ui("Capture disabled")) }
                     return Unmanaged.passUnretained(event)
                 }
+                if app.side(event) { return nil }
                 let key = CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
                 // Escape even if raw HID fails or the modifiers predate capture.
                 if type == .keyDown, event.flags.contains([.maskControl,.maskAlternate]),
@@ -114,7 +115,7 @@ final class Capture {
                 // The window server moves the pointer before any tap sees the event.
                 if [.mouseMoved,.leftMouseDragged,.rightMouseDragged,.otherMouseDragged].contains(type) {
                     CGWarpMouseCursorPosition(c.pointer)
-                    // After a warp macOS ignores pointing devices for 0.25 seconds. The tap
+                    // After a warp macOS can freeze pointing devices for 0.25 seconds. The tap
                     // is the only source of touch input, so end that at once.
                     if c.touch { CGAssociateMouseAndMouseCursorPosition(1) }
                 }
@@ -155,6 +156,7 @@ final class Capture {
                     || k.page == 12 && (1...0x3ff).contains(k.usage) || k.motion,
                   !k.motion || IOHIDElementIsRelative(e), IOHIDValueGetLength(value) <= 4 else { return }
             if c.touch && (k.page == 9 || k.page == 1 && k.usage != 56) { return }
+            if app.sideButtons && k.page == 9 && (4...5).contains(k.usage) { return } // The tap has these.
             if IsSecureEventInputEnabled() { app.home(ui("Secure input enabled")); return }
             let id = UInt(bitPattern: Unmanaged.passUnretained(d).toOpaque())
             if let n = link.routing.input(id, k, IOHIDValueGetIntegerValue(value), ProcessInfo.processInfo.systemUptime) {

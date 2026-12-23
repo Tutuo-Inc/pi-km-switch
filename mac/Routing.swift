@@ -8,6 +8,13 @@ struct Status {
         slot == (switching == 0 ? current : switching)
     }
 
+    // This Mac and the connected computers form a ring in slot order.
+    func walk(from slot: Int, _ steps: Int) -> Int {
+        let ring = (1...5).filter { $0 == 1 || $0 == slot || connected($0) }
+        let i = (ring.firstIndex(of: slot)! + steps) % ring.count
+        return ring[i < 0 ? i + ring.count : i]
+    }
+
     init?(_ bytes: [UInt8]) {
         guard bytes.count == 7, (1...5).contains(bytes[4]), bytes[6] <= 5 else { return nil }
         generation = bytes.prefix(4).reduce(0) { $0 << 8 | UInt32($1) }

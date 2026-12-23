@@ -7,6 +7,14 @@ struct Pointer {
         UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
     }
 
+    // The back and forward buttons: -1 and 1 when pressed, 0 when released.
+    static func side(_ event: CGEvent) -> Int? {
+        let button = event.getIntegerValueField(.mouseEventButtonNumber)
+        guard event.type == .otherMouseDown || event.type == .otherMouseUp, button == 3 || button == 4,
+              event.getIntegerValueField(.eventSourceUnixProcessID) == 0 else { return nil }
+        return event.type == .otherMouseUp ? 0 : button == 4 ? 1 : -1
+    }
+
     private var x = 0.0, y = 0.0
     private var vertical: Int64 = 0, horizontal: Int64 = 0
 

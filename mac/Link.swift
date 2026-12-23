@@ -5,6 +5,7 @@ final class Link {
     private var reply = [UInt8]()
     private var waiting = false, sent = 0.0
     var generation: UInt32?
+    private(set) var status: Status?
     var target = 0
     var switching = 0
     var routing = Routing()
@@ -49,6 +50,7 @@ final class Link {
             if generation == nil { sent = now } // SSH setup has a separate deadline.
             waiting = false
             reply.removeAll()
+            self.status = status
             return status
         }
         if generation != nil && target == 0 && !routing.dirty && now - sent < 0.032 { return nil }
