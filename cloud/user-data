@@ -19,10 +19,11 @@ bootcmd:
       install -m 600 "$key" /etc/ssh/km_host_key && rm "$key"
     fi
 write_files:
+  # usb0 has no permanent MAC address, so a mac: rule would leave it unmanaged and the Pi unreachable.
   - path: /etc/NetworkManager/conf.d/km.conf
     content: |
       [keyfile]
-      unmanaged-devices=*,except:mac:02:4b:4d:00:00:01
+      unmanaged-devices=*,except:interface-name:usb0
   - path: /etc/ssh/sshd_config.d/00-km.conf
     content: |
       HostKey /etc/ssh/km_host_key

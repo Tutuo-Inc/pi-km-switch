@@ -14,8 +14,8 @@ You need a Mac, a Raspberry Pi 4B, a microSD card (16 GB or more), a card reader
 
 | | |
 |---|---|
-| **Tested, on one desk** | Pi 4B rev 1.4 (4 GB). Main Mac on macOS 26.7 with a Bluetooth keyboard and a Logitech Bluetooth mouse. Three computers connected at once: macOS 15.8, macOS 27.2 and Windows 11. macOS 15.8 and Windows 11 came back by themselves after a dropped link and after a restart of the Pi, macOS 15.8 also after its own restart. |
-| **Not tested** | Steps 2 to 4 below from start to finish on a physical card: so far they ran on a copy of the system image and in an emulator. Pi 5 and Zero. A fourth Bluetooth computer (the [radio](docs/DESIGN.md) allows four). iPad. Coming back after sleep. A MacBook's own keyboard, Apple trackpads and Magic Mouse as the source. |
+| **Tested, on one desk** | Pi 4B rev 1.4 (4 GB). Main Mac on macOS 26.7 with a Bluetooth keyboard and a Logitech Bluetooth mouse. Three computers connected at once: macOS 15.8, macOS 27.2 and Windows 11. All three came back by themselves after a dropped link and after a restart of the Pi, macOS 15.8 also after its own restart. |
+| **Not tested** | Writing a physical card with Imager and running `./prepare.py` on it: so far a copy of the system image was prepared with the same code, and a real Pi 4B started from it twice. Pi 5 and Zero. A fourth Bluetooth computer (the [radio](docs/DESIGN.md) allows four). iPad. Coming back after sleep. A MacBook's own keyboard, Apple trackpads and Magic Mouse as the source. |
 | **Does not work** | The main computer has to be a Mac, awake and unlocked. Trackpad gestures are not passed on. |
 
 > [!WARNING]
