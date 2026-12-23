@@ -1,0 +1,7 @@
+# Linux input key names. Slots in order 1..5.
+swap_alt_gui = [true, true, true, false, false]
+[hotkeys]
+prefix = "KEY_CAPSLOCK"
+slots = ["KEY_1", "KEY_2", "KEY_3", "KEY_4", "KEY_5"]
+previous = "KEY_TAB"
+pair = "KEY_P"

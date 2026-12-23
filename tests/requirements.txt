@@ -1,0 +1,5 @@
+pytest
+dbus-fast==2.44.1
+dissect.extfs
+jsonschema
+PyYAML

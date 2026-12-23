@@ -1,0 +1,11 @@
+version: 2
+renderer: NetworkManager
+ethernets:
+  usb0:
+    match:
+      macaddress: "02:4b:4d:00:00:01"
+    dhcp4: false
+    dhcp6: false
+    accept-ra: false
+    optional: true
+    addresses: [169.254.77.1/16]

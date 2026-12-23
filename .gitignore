@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+*.img
+*.img.xz
+*.deb
+.DS_Store
+
+.venv/
+.km-switch/

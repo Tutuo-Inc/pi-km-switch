@@ -1,0 +1,38 @@
+[Unit]
+Description=km-switch input router
+Wants=bluetooth.service km-gadget.service
+After=bluetooth.service km-gadget.service
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=/opt/km
+ExecStart=/usr/bin/python3 -u daemon.py
+Restart=always
+RestartSec=2
+StateDirectory=km-switch
+StateDirectoryMode=0700
+RuntimeDirectory=km-switch
+LimitCORE=0
+Group=km
+RuntimeDirectoryMode=0750
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=AF_UNIX AF_BLUETOOTH
+IPAddressDeny=any
+DevicePolicy=closed
+DeviceAllow=char-input rw
+DeviceAllow=/dev/hidg0 rw
+DeviceAllow=/dev/hidg1 rw
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+dir="$HOME/.km-switch"
+if [ ! -s "$dir/id_ed25519" ] || [ ! -s "$dir/known_hosts" ]; then
+    echo 'Missing switch credentials. Prepare the card on this Mac first.' >&2
+    exit 1
+fi
+exec /usr/bin/ssh -F /dev/null -T -a -x -oServerAliveInterval=5 -oServerAliveCountMax=2 -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none \
+    -i "$dir/id_ed25519" -oStrictHostKeyChecking=yes -oGlobalKnownHostsFile=/dev/null \
+    -oUserKnownHostsFile="\"$dir/known_hosts\"" -oConnectTimeout=4 km@kmswitch.local "$@"

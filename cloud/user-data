@@ -1,0 +1,57 @@
+#cloud-config
+hostname: kmswitch
+manage_etc_hosts: true
+ssh_pwauth: false
+disable_root: true
+users:
+  - name: km
+    groups: [adm]
+    primary_group: km
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: "ALL=(root) NOPASSWD: /opt/km/install.sh --update"
+    ssh_authorized_keys:
+      - "@KEY@"
+bootcmd:
+  - |
+    key=/boot/firmware/km-host
+    if [ -f "$key" ]; then
+      install -m 600 "$key" /etc/ssh/km_host_key && rm "$key"
+    fi
+write_files:
+  - path: /etc/NetworkManager/conf.d/km.conf
+    content: |
+      [keyfile]
+      unmanaged-devices=*,except:mac:02:4b:4d:00:00:01
+  - path: /etc/ssh/sshd_config.d/00-km.conf
+    content: |
+      HostKey /etc/ssh/km_host_key
+      AuthenticationMethods publickey
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      DisableForwarding yes
+runcmd:
+  - |
+    exec > /boot/firmware/km-first-boot.txt 2>&1
+    set -eu
+    trap 'sync' EXIT
+    . /etc/os-release
+    if [ "${VERSION_CODENAME:-}" != trixie ] || [ "$(dpkg --print-architecture)" != arm64 ]; then
+      echo "Stop. Use Raspberry Pi OS Lite 64-bit based on Debian 13 (trixie)."
+      exit 1
+    fi
+    # Masking earlier aborts user creation before authorized_keys is installed.
+    systemctl stop getty@tty1.service
+    systemctl mask getty@.service
+    test -s /etc/ssh/km_host_key && test ! -e /boot/firmware/km-host || {
+      echo "SSH host key installation failed."
+      exit 1
+    }
+    test -s /home/km/.ssh/authorized_keys
+    systemctl enable --now ssh avahi-daemon
+    mkdir -p /opt/km
+    cd /opt/km
+    tar xf /boot/firmware/km.tar
+    sh install.sh
+    echo "Installation complete."

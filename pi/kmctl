@@ -1,0 +1,12 @@
+#!/usr/bin/python3
+import socket
+import sys
+
+with socket.socket(socket.AF_UNIX) as s:
+    s.settimeout(10)
+    s.connect('/run/km-switch/control')
+    command = sys.stdin.readline() if sys.argv[1:] == ['-'] else ' '.join(sys.argv[1:] or ['status'])
+    s.sendall((command.rstrip()+'\n').encode())
+    reply = s.makefile().readline()
+    print(reply.strip())
+    sys.exit(int(not reply or reply.startswith('error')))

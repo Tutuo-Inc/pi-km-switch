@@ -1,0 +1,14 @@
+[Unit]
+Description=km-switch USB HID and ECM
+After=sys-kernel-config.mount
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/km/gadget.sh
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target

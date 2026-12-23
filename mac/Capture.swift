@@ -1,0 +1,155 @@
+import Cocoa
+import Carbon
+import IOKit.hid
+import IOKit.hidsystem
+
+func permission() -> String? {
+    if !AXIsProcessTrusted() { return ui("Allow KM Switch in Privacy & Security → Accessibility") }
+    if IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) != kIOHIDAccessTypeGranted {
+        return ui("Allow KM Switch in Privacy & Security → Input Monitoring")
+    }
+    return nil
+}
+
+final class Capture {
+    let manager = IOHIDManagerCreate(nil, IOHIDManagerOptions.independentDevices.rawValue)
+    var tap: CFMachPort?
+    var began = UInt64.max
+    var source: TISInputSource?
+    var caps = false, pointer = CGPoint.zero
+    var system: io_connect_t = 0
+    var devices = [IOHIDDevice]()
+    var localKeys = Set<CGKeyCode>(), localButtons = Set<Int64>()
+
+    func start() -> Bool {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
+        guard service != 0 else { return false }
+        defer { IOObjectRelease(service) }
+        guard IOServiceOpen(service, mach_task_self_, UInt32(kIOHIDParamConnectType), &system) == 0,
+              IOHIDGetModifierLockState(system, Int32(kIOHIDCapsLockState), &caps) == 0 else { return false }
+        source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+        guard source != nil else { return false }
+        pointer = CGEvent(source: nil)?.location ?? .zero
+        let matches = [(1,6), (1,2), (1,7), (12,1)].map {
+            ["DeviceUsagePage": $0.0, "DeviceUsage": $0.1]
+        }
+        IOHIDManagerSetDeviceMatchingMultiple(manager, matches as CFArray)
+        IOHIDManagerRegisterDeviceMatchingCallback(manager, { _,_,_,dev in app.capture?.add(dev) }, nil)
+        IOHIDManagerRegisterDeviceRemovalCallback(manager, { _,_,_,dev in
+            if app.capture?.devices.contains(dev) == true { app.home(ui("Input device disconnected")) }
+        }, nil)
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+        guard IOHIDManagerOpen(manager, 0) == 0 else { return false }
+        for dev in IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> ?? [] { add(dev) }
+        // Some mice also claim keyboard conformance. Require actual typing keys.
+        let letter = ["UsagePage": 7, "Usage": 4] as CFDictionary
+        guard devices.contains(where: { dev in
+                  guard let elements = IOHIDDeviceCopyMatchingElements(dev, letter, 0) else { return false }
+                  return CFArrayGetCount(elements) > 0
+              }),
+              devices.contains(where: { IOHIDDeviceConformsTo($0,1,2) }) else { return false }
+
+        // Only releases already owed to local applications may pass the tap.
+        for key: CGKeyCode in 0...127 where CGEventSource.keyState(.hidSystemState, key: key) {
+            localKeys.insert(key)
+        }
+        localKeys.remove(57) // Caps Lock is latched, not a reliable physical down.
+        for (key, usage) in [(59,224),(62,228),(58,226),(61,230)] where localKeys.contains(CGKeyCode(key)) {
+            app.link?.routing.localModifiers.insert(Key(page: 7, usage: usage))
+        }
+        for i: UInt32 in 0..<5 {
+            if let button = CGMouseButton(rawValue: i), CGEventSource.buttonState(.hidSystemState, button: button) {
+                localButtons.insert(Int64(i))
+            }
+        }
+        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+            options: .defaultTap, eventsOfInterest: ~0, callback: { _,type,event,_ in
+                guard let c = app.capture else { return Unmanaged.passUnretained(event) }
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    if !c.holding() { app.home(ui("Capture disabled")) }
+                    return Unmanaged.passUnretained(event)
+                }
+                let key = CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
+                // Escape even if raw HID fails or the modifiers predate capture.
+                if type == .keyDown, event.flags.contains([.maskControl,.maskAlternate]),
+                   Routing.shortcuts.prefix(2).contains(where: { $0.0 == Int(key) }),
+                   event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                    app.home("")
+                    return nil
+                }
+                if (type == .keyUp || type == .flagsChanged) && c.localKeys.remove(key) != nil {
+                    return Unmanaged.passUnretained(event)
+                }
+                if [.leftMouseUp,.rightMouseUp,.otherMouseUp].contains(type),
+                   c.localButtons.remove(event.getIntegerValueField(.mouseEventButtonNumber)) != nil {
+                    return Unmanaged.passUnretained(event)
+                }
+                // The window server moves the pointer before any tap sees the event.
+                if [.mouseMoved,.leftMouseDragged,.rightMouseDragged,.otherMouseDragged].contains(type) {
+                    CGWarpMouseCursorPosition(c.pointer)
+                }
+                return nil
+            }, userInfo: nil) else { return false }
+        tap = port
+        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
+        began = mach_absolute_time()
+        CGEvent.tapEnable(tap: port, enable: true)
+        return CGEvent.tapIsEnabled(tap: port)
+    }
+
+    // A busy Mac may pause the tap for a moment. Resume it; false means it is lost.
+    func holding() -> Bool {
+        guard let tap else { return false }
+        if !CGEvent.tapIsEnabled(tap: tap) { CGEvent.tapEnable(tap: tap, enable: true) }
+        return CGEvent.tapIsEnabled(tap: tap)
+    }
+
+    // Discover through the manager, open only individually vetted physical devices.
+    func add(_ dev: IOHIDDevice) {
+        func prop(_ name: String) -> AnyObject? { IOHIDDeviceGetProperty(dev, name as CFString) }
+        guard !devices.contains(dev), let transport = prop("Transport") as? String,
+              !transport.isEmpty, transport != "Virtual", prop("VirtualHIDevice") as? Bool != true,
+              !(prop("VendorID") as? Int == 0x1d6b && prop("ProductID") as? Int == 0x0104),
+              IOHIDDeviceOpen(dev, 0) == 0 else { return }
+        devices.append(dev)
+        IOHIDDeviceRegisterInputValueCallback(dev, { _,result,_,value in
+            guard result == 0 else { app.home(ui("Cannot read input")); return }
+            let d = IOHIDElementGetDevice(IOHIDValueGetElement(value))
+            guard app.returningUntil == nil, let c = app.capture, let link = app.link, c.devices.contains(d),
+                  IOHIDValueGetTimeStamp(value) >= c.began
+            else { return }
+            let e = IOHIDValueGetElement(value)
+            let k = Key(page: Int(IOHIDElementGetUsagePage(e)), usage: Int(IOHIDElementGetUsage(e)))
+            guard [1,7,9,12].contains(k.page), k.page != 1 || k.motion,
+                  !k.motion || IOHIDElementIsRelative(e), IOHIDValueGetLength(value) <= 4 else { return }
+            if IsSecureEventInputEnabled() { app.home(ui("Secure input enabled")); return }
+            let id = UInt(bitPattern: Unmanaged.passUnretained(d).toOpaque())
+            if let n = link.routing.input(id, k, IOHIDValueGetIntegerValue(value), ProcessInfo.processInfo.systemUptime) {
+                if n < 2 {
+                    // Let the tap swallow this same key-down first. Raw fallback
+                    // still works if another tap consumed the CG event.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+                        if app.capture === c { app.home("") }
+                    }
+                } else { app.choose(n) }
+            } else if link.routing.full { app.lost(ui("Input queue full")) }
+        }, nil)
+        IOHIDDeviceScheduleWithRunLoop(dev, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+    }
+
+    func stop() {
+        if let tap { CFMachPortInvalidate(tap) }
+        CGAssociateMouseAndMouseCursorPosition(1) // Ends the short freeze after a warp.
+        IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+        IOHIDManagerClose(manager, 0)
+        for dev in devices {
+            IOHIDDeviceUnscheduleFromRunLoop(dev, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+            IOHIDDeviceClose(dev, 0)
+        }
+        if system != 0 {
+            if source != nil { IOHIDSetModifierLockState(system, Int32(kIOHIDCapsLockState), caps) }
+            IOServiceClose(system)
+        }
+        if let source { TISSelectInputSource(source) }
+    }
+}
