@@ -45,6 +45,9 @@ struct Encoder {
         route.gone(1, 0)
         input(button, 0)
         if route.dirty { exit(10) }
+        route.localModifiers = [ctrl, alt]
+        route.gone(1, 0) // switched off with the shortcut still down
+        if !route.localModifiers.isEmpty { exit(11) }
 
         for slot in [3,4] {
             let epoch = UInt32(slot - 2)

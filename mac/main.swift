@@ -179,6 +179,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func lost(_ reason: String) {
         guard capture != nil else { home(reason); return }
+        guard returningUntil == nil else { return } // Never push the way back further out.
         returningUntil = ProcessInfo.processInfo.systemUptime + 0.8
         watchdog?.schedule(deadline: .now() + 1)
         show(reason + ui(" · Returning locally"))
@@ -219,7 +220,9 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if link == nil {
-            link = standby?.alive == true ? standby : attached ? Link() : nil
+            let plugged = attached
+            if !plugged { standby?.close() } // It outlives the cable by some seconds.
+            link = !plugged ? nil : standby?.alive == true ? standby : Link()
             standby = nil
             guard link != nil else { show(ui("Cannot connect to Pi")); return }
             let t = Timer(timeInterval: 0.004, repeats: true) { _ in self.tick() }
