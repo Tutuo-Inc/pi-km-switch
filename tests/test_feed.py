@@ -28,10 +28,12 @@ def test_translate_and_privacy(tmp_path, monkeypatch, capfd, caplog):
     caplog.set_level(logging.DEBUG)
     ui = FakeUInput()
     for page, usage, value in [(7,227,1), (7,4,1), (7,4,0), (7,227,0), (9,5,1),
-                               (12,205,1), (1,56,-3), (12,568,5), (7,65535,1), (7,4,2)]:
+                               (12,205,1), (1,56,-3), (12,568,5), (7,65535,1), (7,4,2),
+                               (7,230,1), (7,231,0), (12,0x3ff,1), (9,9,1), (7,3,1), (7,50,1)]:
         feed.translate(feed.EVENT.pack(page, usage, value), ui.write)
-    assert ui.events == [(1,56,1), (1,30,1), (1,30,0), (1,56,0), (1,276,1),
-                         (1,164,1), (2,8,-3), (2,6,5)]
+    assert ui.events == [(1,(7,226),1), (1,(7,4),1), (1,(7,4),0), (1,(7,226),0), (1,(9,5),1),
+                         (1,(12,205),1), (2,(1,56),-3), (2,(12,568),5),
+                         (1,(7,231),1), (1,(7,230),0), (1,(12,0x3ff),1), (1,(7,50),1)]
     assert capfd.readouterr() == ('', '') and not caplog.records and not list(tmp_path.iterdir())
 
 
@@ -125,6 +127,25 @@ def test_link_timeout_eof_and_silence(tmp_path):
     assert result.stdout == result.stderr == b'' and set(tmp_path.iterdir()) == before
 
 
+@pytest.mark.skipif(not shutil.which('swiftc'), reason='Swift toolchain required')
+def test_pointer_on_synthetic_events(tmp_path):
+    exe = tmp_path / 'pointer'
+    subprocess.run(['swiftc','-j','1','mac/Pointer.swift','mac/Routing.swift',
+                    'tests/PointerCheck.swift','-o',exe], check=True)
+    before = set(tmp_path.iterdir())
+    result = subprocess.run([exe], cwd=tmp_path, capture_output=True, timeout=30)
+    assert result.returncode == 0 and result.stdout == result.stderr == b''
+    assert set(tmp_path.iterdir()) == before
+
+
+@pytest.mark.skipif(not shutil.which('swiftc'), reason='Swift toolchain required')
+def test_touch_check_builds(tmp_path):
+    # Built, never run here: it shows a window and waits for a person.
+    subprocess.run(['swiftc','-j','1','tests/TouchCheck.swift','mac/Pointer.swift',
+                    'mac/Routing.swift','-o',tmp_path / 'touchcheck'], check=True)
+    assert (tmp_path / 'touchcheck').exists()
+
+
 def test_stdio_relay_and_eof(tmp_path, monkeypatch):
     # Isolate the relay's core limit in a child. Substitute only the local
     # control socket, leaving the SSH-facing byte stream and EOF path intact.
@@ -161,3 +182,23 @@ feed.relay('control')
                 assert child.returncode == 0 and not err and output == reply
                 assert not peer.recv(1)
     assert {p.name for p in tmp_path.iterdir()} == {'control'}
+
+
+@pytest.mark.parametrize('page,usages,rid', [
+    (7, [u for u in range(4,256) if not 224 <= u <= 231], 1),
+    (9, range(1,9), 2),
+    (12, [u for u in range(1,1024) if u != 568], 3),  # AC Pan is relative
+])
+def test_usage_round_trip(page, usages, rid):
+    data = batch(0, 3)
+    for u in usages:
+        data += feed.HEADER.pack(1,0,2) + feed.EVENT.pack(page,u,1) + feed.EVENT.pack(page,u,0)
+    replies, _ = run(data)
+    for u, (_, frames) in zip(usages, replies[1:], strict=True):
+        if page == 7:
+            body = bytes([0,0,u])+bytes(5)
+        elif page == 9:
+            body = bytes([1 << (u-1)])+bytes(6)
+        else:
+            body = u.to_bytes(2,'little')
+        assert frames == [(3,rid,body), (3,rid,hid.EMPTY[rid])]

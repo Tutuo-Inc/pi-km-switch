@@ -1,30 +1,57 @@
 # Design and limits
 
-Keep peripherals on the Mac so login and local input work with the Pi absent.
-At rest the app registers shortcuts and keeps SSH ready while the Pi is plugged in. It opens no input devices or event tap.
-During forwarding it reads physical HID values without exclusive access, ignores virtual devices
-and the Pi gadget, suppresses local delivery and pins the pointer. It restores Caps Lock and the input source on return.
-A device that disconnects has its keys released and joins again when it comes back.
+## Where input goes
 
-One SSH stream carries batches to a Unix socket. The daemon handles USB input and batches in one loop.
-Each switch releases the previous target and advances a generation checked on every event.
-Keys from the Mac never act as hotkeys on the Pi, and none can loop back through the gadget.
-EOF or two seconds without a batch ends the feed. Nonblocking links merge motion and discard stale movement.
-Keyboard reports fit six ordinary keys plus modifiers. Mouse reports have five buttons, 16-bit X/Y and two wheels.
+Leave the keyboard and mouse on the Mac so login and local input work with the Pi unplugged. At rest the app registers shortcuts but opens no input devices or event tap. SSH setup can take a second, so the app keeps a connection ready when it detects the USB gadget. The relay waits for the first byte before contacting the daemon.
 
-The Pi 4B USB-C port carries power, HID and link-local Ethernet. No DHCP server, gateway, DNS server or NAT.
-Wi-Fi would share the radio. Keep it off. The [CYW43455 datasheet](https://www.infineon.com/assets/row/public/documents/30/49/infineon-cyw43455-datasheet-en.pdf) (002-15051 Rev. *O §4.1) allows
-four active piconets and seven simultaneous ACL links. Budget one piconet per computer acting as central.
-The wired Mac leaves all four available.
+While forwarding, the app reads physical HID devices without taking exclusive control. It skips virtual devices and the Pi gadget. An event tap blocks local delivery and pins the pointer by warping it back. A disappearing device releases its keys and rejoins on return. On a normal return the app restores Caps Lock and the input source.
 
-[HID Profile §5.3](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/hid_v1-1-2_1761240898/HID_v1.1.2/out/en/index-en.html)
-defines the attributes in [sdp.py](../pi/sdp.py). Preserve the existing values, including obsolete
-0x0200, 0x0208 and 0x020b, for cached pairings. BlueZ runs without its input and audio plugins.
-Restore the keyboard/mouse class after registering the profile.
-Pairing asks for a passkey on the Pi's side. The Bluetooth controller gives up after 30 seconds without one.
+Raw keys precede macOS modifier remapping. The tap also catches the two shortcuts back to the Mac if raw input fails or modifiers predate capture. With remapped keys, the local shortcut can differ from the physical one used while forwarding. The app stops on lock, sleep or secure input. A network failure gives the user a short pause to stop typing. See [failure modes](../SECURITY.md).
 
-Keep Bluetooth in the initial network namespace. The service needs Unix sockets for control and D-Bus,
-raw HCI and network administration for controller policy, and privileged L2CAP ports for HID.
-Allow only input devices and the two HID gadget nodes beyond systemd's basic devices.
-Only state and runtime directories need persistent and temporary writes.
-See [security limits](../SECURITY.md).
+## Touch surfaces
+
+While an `AppleMultitouchDevice` is present, macOS interprets touch data. The tap supplies movement and buttons for every pointer. Ignoring those raw HID fields avoids duplicates. Cursor deltas include our warps, so [Pointer.swift](../mac/Pointer.swift) reads unaccelerated fields 170 and 171. It ignores software events with a nonzero source process ID. After a warp macOS ignores pointing devices for 0.25 seconds, so the tap ends that pause every time.
+
+Ordinary wheels still use raw HID. For continuous scrolling, undo natural scrolling, accumulate ten points per wheel step and keep the remainder. Reverse the horizontal sign because [Apple’s driver](https://github.com/apple-oss-distributions/IOHIDFamily/blob/main/IOHIDFamily/IOHIDEventDriver.cpp) negates AC Pan, where positive means right.
+
+To check a surface manually, run these commands from the repository root with an unused output path.
+
+```sh
+mkdir -p build
+swiftc -j 1 tests/TouchCheck.swift mac/Pointer.swift mac/Routing.swift -o build/TouchCheck
+build/TouchCheck build/result.json
+```
+
+[TouchCheck](../tests/TouchCheck.swift) uses the same decoder. Its window stays out of focus and needs no input permissions. Move, click, right-click and scroll all four ways inside it. Compare the live HID values with the checklist. The first two seconds of movement pin the pointer as the app does. Completion writes one JSON object with event counts, delta sums, subtypes, source process IDs, scroll points and steps by direction. `pinnedEvents` counts what arrived while pinned. Around eight would mean that macOS still held events back. It omits positions and keys. CI compiles the window and runs synthetic checks without posting events.
+
+## Transport and reports
+
+One SSH stream carries batches to a Unix socket. The daemon handles batches and USB input in one event loop. Each switch releases the previous target and advances a generation checked on every event. The Mac stops if another target takes over. Mac input cannot trigger Pi shortcuts or loop back through the gadget. EOF or two seconds without a batch ends the feed. Nonblocking links merge motion and discard stale movement.
+
+The router uses HID pages and usages. For Pi devices, [hid.py](../pi/hid.py) reverses the [Linux input mapping](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-input.c). Some Linux codes combine several usages, so the original key can be ambiguous. The Pi normalises Mac Option and Command positions before per-slot mapping.
+
+A boot keyboard report holds modifiers and six ordinary keys. A seventh triggers ErrorRollOver. The consumer report holds one usage. Mouse reports carry eight buttons, 16-bit X and Y, a vertical wheel and horizontal AC Pan. Paired hosts cache descriptors, so report IDs, sizes and offsets must stay fixed. The last three buttons occupy former padding. Hosts caching the five-button descriptor need pairing again to see them.
+
+## Input directly on the Pi
+
+The daemon grabs devices with at least one mapped key or button. With Caps Lock held, Tab selects the previous slot and holding P for two seconds opens pairing for the first free slot. A tap sends Caps Lock for 0.2 seconds because macOS ignores shorter presses.
+
+## USB and Bluetooth
+
+The Pi 4B USB-C port carries power, HID and link-local Ethernet without a DHCP server, gateway, DNS server or NAT. NetworkManager manages the interface by name because the gadget lacks a permanent MAC address. Wi-Fi would share the Bluetooth radio, so it stays off.
+
+The [CYW43455 datasheet](https://www.infineon.com/assets/row/public/documents/30/49/infineon-cyw43455-datasheet-en.pdf) (002-15051 Rev. *O §4.1) allows four active piconets and seven simultaneous ACL links. Budget one piconet per computer acting as central. The wired Mac leaves all four available.
+
+[HID Profile §5.3](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/hid_v1-1-2_1761240898/HID_v1.1.2/out/en/index-en.html) defines the attributes in [sdp.py](../pi/sdp.py). Preserve even obsolete values 0x0200, 0x0208 and 0x020b for cached pairings. BlueZ runs without its input and audio plugins. Restore the keyboard/mouse class after registering the profile. Pairing asks for the passkey on the Pi side. The controller gives up after 30 seconds without one.
+
+Bluetooth needs the initial network namespace. The [service](../pi/km-switch.service) needs Unix sockets for control and D-Bus, raw HCI and network administration for controller policy, and privileged L2CAP ports for HID. Beyond systemd’s basic devices, allow only input devices and two HID gadget nodes. Only the state and runtime directories need writes.
+
+## Changing the software
+
+[pi/km.toml](../pi/km.toml) sets Alt/Command order per slot and direct-input shortcuts. After editing `pi/`, run `./deploy.sh`. The update skips package installation and Bluetooth restart. After Bluetooth or USB changes, disconnect the Pi for a few seconds to reload the setup.
+
+The Mac installer uses `SIGN_IDENTITY` if set, then looks for a Developer ID Application or Apple Development certificate. With neither, it signs ad hoc and macOS asks for Accessibility again after each rebuild. A login agent restarts the app after a watchdog exit. Launching from Spotlight can start an independent copy outside that supervision. Quit it before updating or removing the app.
+
+## Related projects
+
+[DeskHop](https://github.com/hrvach/deskhop) connects two computers by cable. [Deskflow](https://github.com/deskflow/deskflow) and [Synergy](https://support.symless.com/hc/en-us/articles/33747192706833-Installing-Synergy-on-Windows) use software on each computer.

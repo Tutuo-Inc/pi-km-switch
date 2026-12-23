@@ -9,7 +9,7 @@ import time
 import tomllib
 
 import feed
-from hid import EMPTY, MEDIA, reports
+from hid import AXES, EMPTY, REL, LINUX, REPORT, reports
 
 CONTROL = '/run/km-switch/control'
 
@@ -18,9 +18,9 @@ def config(names, path='km.toml'):
     with open(path, 'rb') as f:
         cfg = tomllib.load(f)
     swap, h = cfg['swap_alt_gui'], cfg['hotkeys']
-    codes = [names[k] for k in [h['prefix'], h['previous'], h['pair'], *h['slots']]]
+    codes = [LINUX.get(names[k]) for k in [h['prefix'], h['previous'], h['pair'], *h['slots']]]
     if (len(swap) != 5 or any(type(b) is not bool for b in swap)
-            or len(codes) != 8 or len(set(codes)) != 8):
+            or len(codes) != 8 or None in codes or len(set(codes)) != 8):
         raise ValueError('invalid km.toml')
     return [False, *swap], codes
 
@@ -54,28 +54,38 @@ class Router:
             self.generation += 1
 
     def remove(self, dev):
-        if dev == self.leader or (self.timer and self.timer[0][0] == dev) or any(d == dev for d, _ in self.held):
-            self.reset()
+        if dev == self.leader:
+            self.leader = self.timer = None
+        if self.timer and self.timer[0][0] == dev:
+            self.timer = None
+        for d, code in self.held.copy():
+            if d == dev:
+                self.held.remove((d, code))
+                self.dirty.add(REPORT[code[0]])
+        self.flush()
 
-    def key(self, dev, code, down, now, hotkeys=True):
+    def key(self, dev, key, down, now, hotkeys=True):
         if down == 2:
             return
-        item = dev, code
-        if hotkeys and code == self.prefix:
+        item = dev, key
+        if hotkeys and key == self.prefix:
             if down and self.leader is None:
                 self.leader, self.tap = dev, True
             elif not down and self.leader == dev:
                 self.leader = self.timer = None
                 if self.tap:
                     self.tap_until = now + .2  # macOS ignores a shorter Caps Lock press
-                    self.flush_keys()
+                    self.flush_keys(self.prefix)
             return
         if hotkeys and down and self.leader is not None:
             self.tap = False
-            if code in self.slots or code == self.back:
-                self.switch(self.previous if code == self.back else self.slots.index(code)+1)
+            if key in self.slots or key == self.back:
+                # A held prefix still belongs to this keyboard across slot changes.
+                leader = self.leader
+                self.switch(self.previous if key == self.back else self.slots.index(key)+1)
+                self.leader = leader
                 return
-            if code == self.pairkey:
+            if key == self.pairkey:
                 self.timer = (item, now + 2)
                 return
         if down:
@@ -86,17 +96,17 @@ class Router:
             if item not in self.held:
                 return
             self.held.remove(item)
-        self.flush_keys(code)
+        self.flush_keys(key)
 
-    def relative(self, code, value):
-        if code in (0, 1, 8, 6):
+    def relative(self, key, value):
+        if key in AXES:
             self.last_move = time.monotonic()
-            i = (0, 1, 8, 6).index(code)
+            i = AXES.index(key)
             limit = 32767 if i < 2 else 127
             self.motion[i] = max(-limit, min(limit, self.motion[i]+value))
 
-    def flush_keys(self, code=0):
-        self.dirty.add(3 if code in MEDIA else 2 if 272 <= code <= 276 else 1)
+    def flush_keys(self, key):
+        self.dirty.add(REPORT[key[0]])
         self.flush()
 
     def flush(self):
@@ -121,7 +131,7 @@ class Router:
             self.pair()
         if self.tap_until and now >= self.tap_until:
             self.tap_until = None
-            self.dirty.add(1)
+            self.dirty.add(REPORT[self.prefix[0]])
         if any(self.motion) and now - self.last_move > .05:
             self.motion = [0]*4
         if any(self.motion) and now >= self.next_move:
@@ -154,8 +164,8 @@ class Inputs:
         for path in set(self.ev.list_devices()) - self.devices.keys():
             try:
                 dev = self.ev.InputDevice(path)
-                caps = dev.capabilities()
-                if not ({30, 57, 113, 115, 164, 272} & set(caps.get(1, []))):
+                # Leave a lone power button (116, as on a Pi 5) to the system.
+                if not (LINUX.keys() - {116}).intersection(dev.capabilities().get(1, [])):
                     dev.close()
                     continue
                 dev.grab()
@@ -185,10 +195,10 @@ class Inputs:
                 elif self.bt.prompt:
                     if e.type == 1 and e.value == 1:
                         self.bt.digit(e.code)
-                elif e.type == 1:
-                    self.r.key(dev.path, e.code, e.value, time.monotonic())
-                elif e.type == 2:
-                    self.r.relative(e.code, e.value)
+                elif e.type == 1 and e.code in LINUX:
+                    self.r.key(dev.path, LINUX[e.code], e.value, time.monotonic())
+                elif e.type == 2 and e.code in REL:
+                    self.r.relative(REL[e.code], e.value)
         except BlockingIOError:
             pass
         except OSError:

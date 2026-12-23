@@ -14,7 +14,19 @@ struct Encoder {
             FileHandle.standardOutput.write(Data(route.packet(generation, target, 0)))
         }
         guard let status = Status([0,0,1,2,3,24,0]), status.generation == 258,
+              status.expected(current: 3, switching: 0), status.expected(current: 4, switching: 3),
+              !status.expected(current: 4, switching: 0), !status.expected(current: 4, switching: 5),
               status.connected(3), !status.connected(2), Status([0]) == nil else { exit(2) }
+        // Additional modifiers belong to the remote application.
+        for usage in [225,227,229,231] {
+            for digit in [30,32,43] {
+                var chord = Routing()
+                for u in [usage,224,226,digit] {
+                    if chord.input(1, Key(page: 7, usage: u), 1, 0) != nil { exit(16) }
+                }
+                if chord.packet(0,0,0).count != 26 { exit(17) }
+            }
+        }
         route.localModifiers = [ctrl, alt]
         input(Key(page: 7, usage: 30), 1, 1, 1)
         input(ctrl, 0)
@@ -48,6 +60,23 @@ struct Encoder {
         route.localModifiers = [ctrl, alt]
         route.gone(1, 0) // switched off with the shortcut still down
         if !route.localModifiers.isEmpty { exit(11) }
+
+        let iso = Key(page: 7, usage: 50), eighth = Key(page: 9, usage: 8)
+        input(iso,1,1)
+        input(eighth,1,3)
+        input(iso,1,2)
+        input(button,1,4)
+        input(x,15,3)
+        input(x,-10,4)
+        route.gone(1,0)
+        guard route.packet(0,0,0).dropFirst(6).elementsEqual([
+            7,0,50,0,1, 9,0,8,0,1, 9,0,1,0,1, 1,0,48,0,5]) else { exit(12) }
+        route.releaseButtons(0, keeping: 1)
+        guard route.packet(0,0,0).suffix(5).elementsEqual([9,0,8,0,0]) else { exit(13) }
+        route.releaseButtons(0)
+        guard route.packet(0,0,0).suffix(5).elementsEqual([9,0,1,0,0]) else { exit(15) }
+        input(iso,0,2)
+        guard route.packet(0,0,0).suffix(5).elementsEqual([7,0,50,0,0]) else { exit(14) }
 
         for slot in [3,4] {
             let epoch = UInt32(slot - 2)

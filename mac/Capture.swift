@@ -24,6 +24,32 @@ final class Capture {
     var devices = [IOHIDDevice]()
     var localKeys = Set<CGKeyCode>(), localButtons = Set<Int64>()
 
+    private var touch = false, decoder = Pointer()
+    private var natural = Pointer.natural
+
+    func checkSurface() {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleMultitouchDevice"))
+        let present = service != 0
+        if present {
+            IOObjectRelease(service)
+            natural = Pointer.natural
+        }
+        if present != touch {
+            app.link?.routing.releaseButtons(ProcessInfo.processInfo.systemUptime)
+            decoder = Pointer()
+            touch = present
+        }
+    }
+
+    private func point(_ event: CGEvent) {
+        guard touch, app.returningUntil == nil, let link = app.link else { return }
+        for (key, value) in decoder.read(event, natural: natural) {
+            // Device pointers are nonzero. The tap combines all pointing devices.
+            _ = link.routing.input(0, key, value, ProcessInfo.processInfo.systemUptime)
+        }
+        if link.routing.full { app.lost(ui("Input queue full")) }
+    }
+
     func start() -> Bool {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
         guard service != 0 else { return false }
@@ -54,14 +80,13 @@ final class Capture {
             localKeys.insert(key)
         }
         localKeys.remove(57) // Caps Lock is latched, not a reliable physical down.
-        for (key, usage) in [(59,224),(62,228),(58,226),(61,230)] where localKeys.contains(CGKeyCode(key)) {
+        for (key, usage) in [(59,224),(62,228),(58,226),(61,230),
+                             (56,225),(60,229),(55,227),(54,231)] where localKeys.contains(CGKeyCode(key)) {
             app.link?.routing.localModifiers.insert(Key(page: 7, usage: usage))
         }
-        for i: UInt32 in 0..<5 {
-            if let button = CGMouseButton(rawValue: i), CGEventSource.buttonState(.hidSystemState, button: button) {
-                localButtons.insert(Int64(i))
-            }
-        }
+        checkSurface()
+        // Buttons 0 to 7. Remember releases still owed to the local Mac.
+        for i in 0..<8 where NSEvent.pressedMouseButtons & (1 << i) != 0 { localButtons.insert(Int64(i)) }
         guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
             options: .defaultTap, eventsOfInterest: ~0, callback: { _,type,event,_ in
                 guard let c = app.capture else { return Unmanaged.passUnretained(event) }
@@ -72,6 +97,7 @@ final class Capture {
                 let key = CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
                 // Escape even if raw HID fails or the modifiers predate capture.
                 if type == .keyDown, event.flags.contains([.maskControl,.maskAlternate]),
+                   event.flags.intersection([.maskShift,.maskCommand]).isEmpty,
                    Routing.shortcuts.prefix(2).contains(where: { $0.0 == Int(key) }),
                    event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                     app.home("")
@@ -84,9 +110,13 @@ final class Capture {
                    c.localButtons.remove(event.getIntegerValueField(.mouseEventButtonNumber)) != nil {
                     return Unmanaged.passUnretained(event)
                 }
+                c.point(event)
                 // The window server moves the pointer before any tap sees the event.
                 if [.mouseMoved,.leftMouseDragged,.rightMouseDragged,.otherMouseDragged].contains(type) {
                     CGWarpMouseCursorPosition(c.pointer)
+                    // After a warp macOS ignores pointing devices for 0.25 seconds. The tap
+                    // is the only source of touch input, so end that at once.
+                    if c.touch { CGAssociateMouseAndMouseCursorPosition(1) }
                 }
                 return nil
             }, userInfo: nil) else { return false }
@@ -120,8 +150,11 @@ final class Capture {
             else { return }
             let e = IOHIDValueGetElement(value)
             let k = Key(page: Int(IOHIDElementGetUsagePage(e)), usage: Int(IOHIDElementGetUsage(e)))
-            guard [1,7,9,12].contains(k.page), k.page != 1 || k.motion,
+            // Keyboard usages from 4, buttons 1 to 8, consumer usages, and the wheels.
+            guard k.page == 7 && (4...255).contains(k.usage) || k.page == 9 && (1...8).contains(k.usage)
+                    || k.page == 12 && (1...0x3ff).contains(k.usage) || k.motion,
                   !k.motion || IOHIDElementIsRelative(e), IOHIDValueGetLength(value) <= 4 else { return }
+            if c.touch && (k.page == 9 || k.page == 1 && k.usage != 56) { return }
             if IsSecureEventInputEnabled() { app.home(ui("Secure input enabled")); return }
             let id = UInt(bitPattern: Unmanaged.passUnretained(d).toOpaque())
             if let n = link.routing.input(id, k, IOHIDValueGetIntegerValue(value), ProcessInfo.processInfo.systemUptime) {
@@ -144,6 +177,11 @@ final class Capture {
         let gone = devices.remove(at: i)
         app.link?.routing.gone(UInt(bitPattern: Unmanaged.passUnretained(gone).toOpaque()),
                                ProcessInfo.processInfo.systemUptime)
+        if touch && IOHIDDeviceConformsTo(gone, 1, 2) {
+            // An unrelated wireless mouse can sleep during a trackpad drag.
+            app.link?.routing.releaseButtons(ProcessInfo.processInfo.systemUptime,
+                                             keeping: NSEvent.pressedMouseButtons)
+        }
         release(gone)
     }
 

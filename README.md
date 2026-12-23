@@ -2,73 +2,57 @@
 
 [简体中文](README.zh-CN.md)
 
-Use the keyboard and mouse on your Mac to work on your other computers. Press a hotkey and a Raspberry Pi passes them on over Bluetooth. The other computers see an ordinary Bluetooth keyboard and mouse, so nothing is installed on them.
+A hotkey sends your Mac’s keyboard and mouse to one of four other computers. They see a Bluetooth keyboard and mouse and need no software.
 
 ```text
-keyboard + mouse → Mac ── one USB-C cable ── Raspberry Pi 4B ── Bluetooth → up to four more computers
+keyboard + mouse → Mac ── one USB-C cable ── Raspberry Pi 4B ── Bluetooth → up to four computers
 ```
 
-## Before you start
+You need an awake, unlocked Mac, a Raspberry Pi 4B, a microSD card (16 GB or larger), a reader and one USB-C data cable. The Mac powers the Pi over that cable.
 
-You need a Mac, a Raspberry Pi 4B, a microSD card (16 GB or more), a card reader and a USB-C cable that carries data. The Mac powers the Pi through that cable.
+## Will it work for me?
 
-| | |
-|---|---|
-| **Tested, on one desk** | Pi 4B rev 1.4 (4 GB). Main Mac on macOS 26.7 with a Bluetooth keyboard and a Logitech Bluetooth mouse. Three computers connected at once: macOS 15.8, macOS 27.2 and Windows 11. All three came back by themselves after a dropped link and after a restart of the Pi, macOS 15.8 also after its own restart. |
-| **Not tested** | Writing a physical card with Imager and running `./prepare.py` on it: so far a copy of the system image was prepared with the same code, and a real Pi 4B started from it twice. Pi 5 and Zero. A fourth Bluetooth computer (the [radio](docs/DESIGN.md) allows four). iPad. Coming back after sleep. A MacBook's own keyboard, Apple trackpads and Magic Mouse as the source. |
-| **Does not work** | The main computer has to be a Mac, awake and unlocked. Trackpad gestures are not passed on. |
+- **Tested on one desk.** Pi 4B rev 1.4 (4 GB), macOS 26.7, Bluetooth keyboard and Logitech Bluetooth mouse. Three targets together (macOS 15.8, macOS 27.2, Windows 11) reconnected after link loss and Pi restart. The 15.8 Mac also reconnected after its own restart.
+- **Untested.** Imager and `./prepare.py` on a physical card (a copy of the image prepared with the same code booted twice on a real Pi 4B), Pi 5, Zero, a fourth target, iPad, wake from sleep and the built-in MacBook keyboard.
+- **Implemented, awaiting hardware tests.** Apple trackpads and Magic Mouse support movement, clicks and two-finger scrolling in wheel steps. Other gestures are unavailable.
+
+Use any number of wired, USB receiver or Bluetooth keyboards and mice together. All keys pass through, including international and media keys, plus up to eight mouse buttons. Hold up to six ordinary keys plus modifiers.
+
+Apple’s top row sends F1–F12. Fn/Globe and macOS Modifier Keys changes don’t carry over. Quit programs that take exclusive control, such as Karabiner-Elements.
 
 > [!WARNING]
-> Whoever controls your Mac account or holds the Pi's card can type on every connected computer. If the card is lost, quit KM Switch, forget kmswitch on every computer and prepare a new card. [What is protected and what is not](SECURITY.md)
-
-For two computers and a cable, look at [DeskHop](https://github.com/hrvach/deskhop). If you can install software on every computer, look at [Deskflow](https://github.com/deskflow/deskflow) or [Synergy](https://support.symless.com/hc/en-us/articles/33747192706833-Installing-Synergy-on-Windows).
+> Whoever controls your Mac account or holds the card can type on every connected computer. Never share the card’s contents. If lost, quit KM Switch, forget kmswitch everywhere and prepare a new card. [Security](SECURITY.md)
 
 ## Set up
 
-1. **Get the files.** Run `xcode-select --install` in Terminal. It installs Apple's command line tools: Git, Python and the Swift compiler. When it has finished, run `git clone https://github.com/Tutuo-Inc/pi-km-switch.git && cd pi-km-switch`.
-2. **Write the card.** In [Raspberry Pi Imager](https://www.raspberrypi.com/software/) choose Raspberry Pi 4, then Raspberry Pi OS (other) → Raspberry Pi OS Lite (64-bit), based on Debian 13 (trixie). Skip customisation. **Imager erases the card, so check that you picked the right one.** When it has finished, take the card out and put it back in. A volume named `bootfs` appears.
-3. **Prepare the card.** Run `./prepare.py` while the Mac is online. It accepts only a freshly written card, adds the switch software and a login key made for this Pi, checks what it wrote and ejects.
-4. **Connect the Pi.** Put the card in the Pi and connect its USB-C port to the Mac. If macOS asks whether the accessory may connect, allow it. Leave the Pi's other ports empty and Internet Sharing off. If Keyboard Setup Assistant opens, close it. The first start takes a few minutes. Do not unplug the Pi during the first five. It is ready when `./km kmctl status` shows `"bluez": true`.
-5. **Pair the other computers, one at a time.** Run `./pair.sh 2 Laptop`. The number becomes the hotkey and the name appears in the menu. Take 2 and 3 for Macs, 4 and 5 for PCs: there the key next to the space bar acts as Alt, as on a PC keyboard. On the other computer choose kmswitch:
-   - macOS: System Settings → Bluetooth, point at kmswitch, Connect
-   - Windows 11: Settings → Bluetooth & devices → Add device → Bluetooth
-   - iPadOS: Settings → Bluetooth
+1. In Terminal run `xcode-select --install`. After it installs Git, Python and Swift, run `git clone https://github.com/Tutuo-Inc/pi-km-switch.git && cd pi-km-switch`.
+2. **Imager erases the card. Check your selection.** In [Raspberry Pi Imager](https://www.raspberrypi.com/software/) select Raspberry Pi 4 → Raspberry Pi OS (other) → Raspberry Pi OS Lite (64-bit), Debian 13 (trixie). Skip customisation. Reinsert the card after writing.
+3. When `bootfs` appears, run `./prepare.py` online. It checks the fresh card, adds the software and keys, verifies and ejects it. Preparing another card replaces the trusted host key on this Mac.
+4. Insert the card in the Pi. Connect USB-C to the Mac. Allow the accessory, close Keyboard Setup Assistant, leave other ports empty and keep Internet Sharing off. **Stay connected for five minutes.** Wait for `./km kmctl status` to show `"bluez": true`.
+5. Run `./pair.sh 2 Laptop` per computer, changing the slot and menu name. Use 2–3 for Macs, 4–5 for PCs (Alt beside space). Follow the printed Bluetooth instructions. Select kmswitch. Type the six digits shown on that computer in Terminal. Press Return within 30 seconds.
+6. Run `./mac/install.sh`. Enable KM Switch in System Settings → Privacy & Security → Accessibility. Allow Local Network and Input Monitoring if asked. Choose Quit & Reopen if offered. Look for “KM Switch ready”. It starts at login.
 
-   It shows six digits. Type them in Terminal and press Return within 30 seconds.
-6. **Install the Mac app.** Run `./mac/install.sh`, then turn on KM Switch in System Settings → Privacy & Security → Accessibility. If macOS also asks for local network access or Input Monitoring, allow it, and choose Quit & Reopen if it offers that. The app shows “KM Switch ready” and starts at login.
+## Switch
 
-## Use
+Hold **Control + Option** and press **2–5** for a target, **1** for this Mac or **Tab** to switch between this Mac and the last target. Wireless devices resume on the same target after sleeping.
 
-| Keys | |
-|---|---|
-| Control + Option + 2 … 5 | Hand keyboard and mouse to that computer |
-| Control + Option + 1 | Back to the Mac |
-| Control + Option + Tab | Back and forth between the Mac and the last computer |
+A keyboard and mouse plugged directly into the Pi should work without the app. Hold Caps Lock and press 1–5. This has only been tested with simulated devices.
 
-The menu bar always names the computer you are typing on. Check it before you type a password.
+**Check the menu bar before typing a password. Stop typing at a connection warning.** KM Switch ignores input for 0.8 seconds, then returns control to the Mac. Lock, sleep and Mac secure input return control immediately.
 
-If the connection drops while you type, the app warns you, ignores the keyboard for 0.8 seconds and then gives it back to the Mac, so stop typing when you see the warning. Locking the Mac, sleep and password fields on the Mac return at once.
+## Get help
 
-A wireless keyboard or mouse may fall asleep meanwhile. When it wakes it carries on with the same computer.
+- **Stuck or flat battery?** Unplug the Pi. Allow about two seconds.
+- **No reply?** Check Local Network permission and try another data cable. If first boot failed, read `km-first-boot.txt` on `bootfs` and repeat from step 2.
+- **Pairing failed?** Wait for the two-minute window to close. Forget kmswitch on the target. For an `unassigned` address in status, run `./km kmctl forget ADDRESS` with that address. Repeat step 5.
+- **Replacing a target?** Forget kmswitch there, run `./km kmctl forget 2` for slot 2 and repeat step 5.
+- **SSH host key changed?** Never bypass the check. [Diagnostics and reporting](SECURITY.md#diagnostics)
+- **Quit** stops the app until next login. To restart it sooner under system supervision, run `launchctl kickstart gui/$(id -u)/local.kmswitch.studio`.
 
-Quit in the menu stops the app until the next login. To start it before that, open KM Switch from Spotlight.
+## Update
 
-## If something goes wrong
+Quit before reinstalling with `./mac/install.sh` or removing with `./mac/install.sh --uninstall`. The offline Pi gets no automatic security updates. Periodically prepare a current image and pair again.
 
-- **The keyboard seems stuck, or its battery died while you were on another computer.** Unplug the Pi. The Mac has keyboard and mouse back in about two seconds.
-- **The Pi does not answer.** Some USB-C cables only charge, so try another. Allow KM Switch under Privacy & Security → Local Network. After a first start that fails, put the card in the Mac, read `km-first-boot.txt` on `bootfs` and start again at step 2.
-- **Pairing fails.** Wait until the two minutes are over, forget kmswitch on the other computer and run `./pair.sh` again. If `./km kmctl status` lists an address under `unassigned`, run `./km kmctl forget ADDRESS` first.
-- **You want to replace a computer.** Forget kmswitch on it, run `./km kmctl forget 2`, then pair the new one.
-- **SSH reports a changed host key.** Do not bypass it. `./km` checks the key that `./prepare.py` made for this card.
-- More detail: `./km journalctl -b -u km-gadget -u km-switch -u bluetooth`. Never share the contents of the card.
+[Design, updates and direct Pi input](docs/DESIGN.md) · [Credits](CREDITS.md) · [MIT](LICENSE)
 
-## Change and update
-
-- [pi/km.toml](pi/km.toml) holds the Alt/Command order for each slot. Run `./deploy.sh` after changing anything in `pi/`. If you changed the Bluetooth or USB setup, unplug the Pi for a few seconds afterwards.
-- Run `./mac/install.sh` again after changing the app, or with `--uninstall` to remove it. It signs with your Developer ID or Apple Development certificate if you have one. Without one, macOS asks for Accessibility again after every rebuild. `SIGN_IDENTITY` overrides the choice.
-- The Pi joins no network, so it gets no automatic security updates. From time to time write a card with a current image, then pair again.
-- A keyboard and mouse plugged into the Pi should work without the app: hold Caps Lock and press 1 to 5. Tested with simulated devices only.
-
-[Design](docs/DESIGN.md) · [Security](SECURITY.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)
-
-Written by the agents in [Octuo](https://www.tutuo.ai/en/?utm_source=github&utm_medium=repo&utm_campaign=pi-km-switch), directed and tested by a person.
+Written by [Octuo](https://www.tutuo.ai/en/?utm_source=github&utm_medium=repo&utm_campaign=pi-km-switch) agents with human direction and testing.

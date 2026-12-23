@@ -6,13 +6,10 @@ import socket
 import struct
 import time
 
-from hid import MEDIA, USAGE
+from hid import ALT_GUI, AXES, KEYBOARD
 
-# HID page/usage -> evdev. Undo the Mac keyboard layout before Router's PC mapping.
-KEYS = {7: {v: k for k, v in USAGE.items() if v},
-        9: {i+1: 272+i for i in range(5)}, 12: {v: k for k, v in MEDIA.items()}}
-KEYS[7].update(enumerate([29,42,125,56,97,54,126,100], 224))
-REL = {(1,48): 0, (1,49): 1, (1,56): 8, (12,568): 6}
+# The pairing prompt still consumes Linux codes for digits, backspace and return.
+DIGITS = {KEYBOARD[c]: c for c in (*range(2, 12), 14, 28)}
 HEADER = struct.Struct('>IBB')  # routing generation, switch (0 = poll), record count
 EVENT = struct.Struct('>BHh')
 STATUS = struct.Struct('>IBBB')  # generation, active, connected mask, refused slot
@@ -20,27 +17,32 @@ STATUS = struct.Struct('>IBBB')  # generation, active, connected mask, refused s
 
 def translate(packet, write):
     for page, usage, value in EVENT.iter_unpack(packet):
-        if (page, usage) in REL:
-            write(2, REL[page, usage], value)
-        elif (code := KEYS.get(page, {}).get(usage)) and value in (0, 1):
-            write(1, code, value)
+        if (page, usage) in AXES:
+            write(2, (page, usage), value)
+        elif value not in (0, 1):
+            continue
+        elif page == 7 and 4 <= usage <= 255:
+            # Normalize Mac modifier positions before the per-slot swap.
+            write(1, (7, ALT_GUI.get(usage, usage)), value)
+        elif page == 12 and 1 <= usage <= 0x3FF or page == 9 and 1 <= usage <= 8:
+            write(1, (page, usage), value)
 
 
 async def serve(reader, writer, router, radio):
     device = object()
     moved = False
 
-    def write(kind, code, value):
+    def write(kind, key, value):
         if router.generation != generation or router.slot == 1 or router.slot not in radio.links:
             return
         if radio.prompt:
-            if kind == value == 1:
-                radio.digit(code)
+            if key[0] == 7 and value == 1 and key[1] in DIGITS:
+                radio.digit(DIGITS[key[1]])
         elif kind == 2:
-            router.relative(code, value)
+            router.relative(key, value)
         else:
             # The Mac has its own hotkeys. Caps Lock from there is just Caps Lock.
-            router.key(device, code, value, time.monotonic(), hotkeys=False)
+            router.key(device, key, value, time.monotonic(), hotkeys=False)
 
     if router.feeding:
         return

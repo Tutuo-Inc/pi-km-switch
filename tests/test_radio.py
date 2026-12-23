@@ -54,13 +54,13 @@ def test_bond_window_and_no_passkey_leak(tmp_path, monkeypatch, capfd, caplog):
         await bt.sync()
         assert not bt.hosts
         bt.r.switch(2)
-        bt.r.key('dev',30,1,0)
+        bt.r.key('dev', (7, 4), 1, 0)
         bt.call.return_value = [{DEV: {'org.bluez.Device1': {'Bonded': Variant('b', True)}}}]
         bt.deadline = 0  # it bonds just as the window closes
         await bt.sync()
         assert not bt.window and not bt.r.held and bt.hosts == {2:[ADDR,'mac']}
         assert '123456' not in radio.STATE.read_text()
-        bt.r.key('dev',30,1,0)
+        bt.r.key('dev', (7, 4), 1, 0)
         bt.call.side_effect = TimeoutError
         with pytest.raises(TimeoutError):
             await bt.forget(2)

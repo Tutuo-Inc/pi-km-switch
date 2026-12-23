@@ -243,6 +243,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         watchdog?.schedule(deadline: .now() + 2)
         if now - checked > 0.25 {
             checked = now
+            capture?.checkSurface()
             if let reason = permission() { home(reason); return }
         }
         if let c = capture, !c.holding() { home(ui("Capture disabled")); return }
@@ -262,8 +263,11 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             if !s.connected(s.slot) { lost(ui("Bluetooth disconnected")); return }
+            guard s.expected(current: slot, switching: l.switching) else {
+                lost(ui("Target changed"))
+                return
+            }
             if capture == nil {
-                guard s.slot == l.switching else { home(ui("Target changed")); return }
                 let guardTimer = DispatchSource.makeTimerSource(queue: .global())
                 guardTimer.setEventHandler { _exit(70) }
                 guardTimer.schedule(deadline: .now() + 2)
