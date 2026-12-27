@@ -30,7 +30,6 @@ def translate(packet, write):
 
 async def serve(reader, writer, router, radio):
     device = object()
-    moved = False
 
     def write(kind, key, value):
         if router.generation != generation or router.slot == 1 or router.slot not in radio.links:
@@ -56,19 +55,22 @@ async def serve(reader, writer, router, radio):
                 refused = 0
                 if target and generation == router.generation:
                     if target in connected:
-                        moved |= router.slot == 1
+                        # Back to this Mac, or nowhere, once the Mac is done with it.
+                        home = router.slot if router.slot < 2 else router.lent
                         router.switch(target)
+                        router.lent = home
                     else:
                         refused = target
                 elif router.slot in connected:
                     translate(packet, write)
-                writer.write(STATUS.pack(router.generation, router.slot,
+                # Nowhere reads as this Mac on the wire: the app then takes its own keyboard back.
+                writer.write(STATUS.pack(router.generation, router.slot or 1,
                                          sum(1 << n for n in connected), refused))
                 await writer.drain()
     finally:
         router.feeding = False
-        if moved:
-            router.switch(1)
+        if router.lent is not None:  # nobody chose otherwise, at the Pi or by parking it
+            router.switch(router.lent)
         router.remove(device)
 
 

@@ -11,7 +11,7 @@ Use this switch only between computers you trust equally. Treat it as one keyboa
 
 ## Connections
 
-During pairing, enter only the six digits shown by your intended computer. The first request occupies the prompt. If an unexpected device gets there first, let the window expire and retry. The two-minute window can extend to finish pairing after a late answer. Outside it the Pi is not discoverable. Both Bluetooth channels require authenticated encryption with a 16-byte key.
+During pairing, enter only the six digits shown by your intended computer. The first request occupies the prompt. Once a device got digits, only that one may ask again until the window ends. If an unexpected device gets there first, cancel and retry. The two-minute window can extend to finish pairing after a late answer. Closing the pairing sheet ends it at once, and nothing can pair outside it. The Pi then stops being discoverable. A slow or busy Bluetooth service can delay that by about 20 seconds, after which the radio restarts. Both Bluetooth channels require authenticated encryption with a 16-byte key.
 
 Wi-Fi is disabled. Leave Ethernet disconnected and Internet Sharing off. The Pi uses the USB link. The app checks USB vendor and product IDs before starting SSH, but other gadgets can share those IDs. Name lookups can reach other local networks. A conflicting reply can prevent connection. SSH checks the card’s host key even on the first connection.
 
@@ -21,7 +21,7 @@ Card preparation reuses the Mac account’s dedicated SSH login key and installs
 
 The input service runs as root inside a systemd sandbox without IP access. A bug in BlueZ or radio firmware could still give a nearby attacker control. See [updates](README.md#update).
 
-On connection loss, input returns to the frontmost Mac window after the [warning pause](README.md#switch). A crash skips the pause and can leave Caps Lock or the input source changed. Stop typing whenever the destination is uncertain.
+On connection loss, input returns to the frontmost Mac window after the [warning pause](README.md#switch). A crash skips the pause and can leave Caps Lock or the input source changed. Stop typing whenever the destination is uncertain. When the computer in use is removed, renumbered or paired again, a keyboard on the Pi types nowhere until a shortcut chooses one.
 
 The app and service handle keystrokes in memory, omit them from logs and error messages, and disable core dumps. System diagnostics, swap and receiving applications are outside their control.
 

@@ -202,6 +202,32 @@ def test_keyboards_and_mice_interleave():
     assert keys() == [] and not r.held
 
 
+def test_slot_zero_sends_nowhere():
+    r, frames, _, pairs = setup_router()
+    r.switch(2)
+    r.key('a', A, 1, 0)
+    frames.clear()
+    r.switch(0)
+    assert set(frames) == {(2, i, b) for i, b in hid.EMPTY.items()}
+    frames.clear()
+    r.key('a', B, 1, 0)
+    r.key('a', LEFT, 1, 0)
+    r.relative((1, 48), 5)
+    r.tick(1)
+    r.reset()
+    r.fence()
+    r.remove('a')
+    assert not frames
+    # Tab goes back to the computer used before, and nowhere if that one is gone.
+    for key in (CAPS, TAB):
+        r.key('a', key, 1, 0)
+    assert r.slot == 2
+    r.switch(3)
+    r.previous = 0
+    r.key('a', TAB, 1, 0)
+    assert r.slot == 3
+
+
 def test_linux_mapping():
     assert [hid.LINUX[c] for c in [95,122,123,161,279,582]] == [
         (7,140), (7,144), (7,145), (12,184), (9,8), (12,207)]

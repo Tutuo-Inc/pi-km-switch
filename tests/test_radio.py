@@ -7,10 +7,11 @@ import pytest
 pytest.importorskip('dbus_fast')
 import radio
 from dbus_fast import Message, MessageType, Variant
-from test_input import setup_router
+from test_input import SETTINGS, setup_router
 
 DEV = '/org/bluez/hci0/dev_11_22_33_44_55_66'
 ADDR = '11:22:33:44:55:66'
+SWAP = SETTINGS[0]
 
 
 def agent(member, sender=':1.2'):
@@ -23,7 +24,7 @@ def test_bond_window_and_no_passkey_leak(tmp_path, monkeypatch, capfd, caplog):
     caplog.set_level(logging.DEBUG)
 
     async def run():
-        bt = radio.Radio()
+        bt = radio.Radio(SWAP)
         bt.r, frames, _, _ = setup_router()
         bt.bluez_bus, bt.ready, bt.bus = ':1.2', True, Mock()
         bt.call = AsyncMock(return_value=[{}])
@@ -47,7 +48,7 @@ def test_bond_window_and_no_passkey_leak(tmp_path, monkeypatch, capfd, caplog):
         bt.agent(agent('Cancel'))
         assert bt.agent(request) is True
         bt.deadline = radio.time.monotonic() + 1
-        bt.answer(42)  # pair.sh hands over what the computer shows
+        bt.answer(42)  # the settings window hands over what the computer shows
         assert bt.deadline > radio.time.monotonic() + 10
         assert bt.bus.send.call_args.args[0].body == [42] and not bt.prompt
         assert '123456' not in str(bt.status())
@@ -58,7 +59,7 @@ def test_bond_window_and_no_passkey_leak(tmp_path, monkeypatch, capfd, caplog):
         bt.call.return_value = [{DEV: {'org.bluez.Device1': {'Bonded': Variant('b', True)}}}]
         bt.deadline = 0  # it bonds just as the window closes
         await bt.sync()
-        assert not bt.window and not bt.r.held and bt.hosts == {2:[ADDR,'mac']}
+        assert not bt.window and not bt.r.held and bt.hosts == {2:[ADDR,'mac',None]}
         assert '123456' not in radio.STATE.read_text()
         bt.r.key('dev', (7, 4), 1, 0)
         bt.call.side_effect = TimeoutError
@@ -68,7 +69,7 @@ def test_bond_window_and_no_passkey_leak(tmp_path, monkeypatch, capfd, caplog):
         bt.call.side_effect = None
         await bt.unbond(ADDR)
         bt.call.assert_awaited_with(radio.ADAPTER, 'org.bluez.Adapter1', 'RemoveDevice', 'o', [DEV])
-        assert bt.r.slot == 1 and not bt.r.held
+        assert bt.r.slot == 0 and not bt.r.held  # not on to this Mac
         bt.pair_free()
         await bt.sync()
         bt.deadline = 0
@@ -90,7 +91,7 @@ def test_encryption_and_host_isolation(monkeypatch):
     sock.setsockopt.assert_any_call(274,4,b'\x03\0')
 
     async def run():
-        bt = radio.Radio()
+        bt = radio.Radio(SWAP)
         bt.r, _, _, _ = setup_router()
         bt.hosts = {2: [ADDR,'']}
         bt.ready = True
@@ -116,7 +117,7 @@ def test_encryption_and_host_isolation(monkeypatch):
 @pytest.mark.parametrize('security', [b'\x03\x0f', b'\x03', OSError(), b'\x03\x10'])
 def test_key_size(security):
     async def run():
-        bt = radio.Radio()
+        bt = radio.Radio(SWAP)
         bt.r, _, _, _ = setup_router()
         bt.loop = Mock()
         bt.links[2] = {}

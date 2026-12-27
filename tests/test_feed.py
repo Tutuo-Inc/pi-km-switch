@@ -86,6 +86,65 @@ def test_caps_lock_from_the_mac_is_only_a_key():
     assert set([body for _, rid, body in sent if rid == 1][-1][2:]) == {57, 33, 19, 0}
 
 
+@pytest.mark.parametrize('first', [0, 1])
+def test_nowhere_reads_as_this_mac_and_stays(first):
+    # 0: no computer chosen when the Mac comes. 1: the computer it uses goes away meanwhile.
+    router, frames, _, _ = setup_router()
+    router.switch(first)
+    generation = router.generation
+    seen = []
+    radio = SimpleNamespace(links={3}, prompt=None, status=lambda: {'connected': [3]})
+
+    async def drain():
+        seen.append((writer.data[4], router.slot))
+        if first and len(seen) == 2:
+            router.switch(0)  # as Radio.release does
+
+    writer = SimpleNamespace(write=lambda data: setattr(writer, 'data', data), drain=drain)
+
+    async def session():
+        reader = asyncio.StreamReader()
+        reader.feed_data(batch(generation, 0, 4) + batch(generation, 3) + batch(generation+1, 0, 5))
+        reader.feed_eof()
+        frames.clear()
+        with pytest.raises(asyncio.IncompleteReadError):
+            await feed.serve(reader, writer, router, radio)
+
+    asyncio.run(session())
+    assert router.slot == 0
+    # The wire knows 1 to 5 only, so that an app from before this reads it as well.
+    assert seen == ([(1, 0), (3, 3), (3, 3)] if not first else [(1, 1), (3, 3), (1, 0)])
+
+
+@pytest.mark.parametrize('first,parked,pick', [
+    (1, True, 4),   # parked, then someone at the Pi picks a computer: it stays theirs
+    (1, True, 3),   # ... the very number the Mac was on
+    (0, False, 1),  # the Mac came to a parked Pi, then someone there picks the Mac
+])
+def test_a_choice_at_the_pi_outlasts_the_session(first, parked, pick):
+    router, _, _, _ = setup_router()
+    router.switch(first)
+    generation = router.generation
+    radio = SimpleNamespace(links={3, 4}, prompt=None, status=lambda: {'connected': [3, 4]})
+
+    async def drain():
+        if parked:
+            router.switch(0)
+        router.switch(pick)
+
+    writer = SimpleNamespace(write=lambda data: None, drain=drain)
+
+    async def session():
+        reader = asyncio.StreamReader()
+        reader.feed_data(batch(generation, 3))
+        reader.feed_eof()
+        with pytest.raises(asyncio.IncompleteReadError):
+            await feed.serve(reader, writer, router, radio)
+
+    asyncio.run(session())
+    assert router.slot == pick
+
+
 @pytest.mark.parametrize('timeout', [False, True])
 def test_broken_stream_releases(timeout, tmp_path, monkeypatch, capfd, caplog):
     monkeypatch.chdir(tmp_path)

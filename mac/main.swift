@@ -2,41 +2,10 @@ import Cocoa
 import Carbon
 import IOKit.hidsystem
 
-private let chinese = Locale.preferredLanguages.first?.hasPrefix("zh-Hans") == true
-private let translations = [
-    " offline": " 未连接",
-    " · Back on Mac": "，已回到本机",
-    " · Returning locally": "，即将回到本机",
-    "Allow KM Switch in Privacy & Security → Accessibility": "请在隐私与安全性 → 辅助功能中开启 KM Switch",
-    "Allow KM Switch in Privacy & Security → Input Monitoring": "请在隐私与安全性 → 输入监控中开启 KM Switch",
-    "Back on Mac": "已回到本机",
-    "Bluetooth disconnected": "蓝牙已断开",
-    "Cannot capture input": "无法接管键鼠",
-    "Cannot connect to Pi": "无法连接树莓派",
-    "Cannot read input": "键鼠读取失败",
-    "Capture disabled": "系统已停用拦截",
-    "Input queue full": "传输拥堵",
-    "Input → ": "键鼠 → ",
-    "KM Switch ready": "键鼠切换已就绪",
-    "Local": "本机",
-    "Mac locked or asleep": "本机已锁定或休眠",
-    "No computer connected": "没有已连接的电脑",
-    "Pi disconnected": "树莓派连接中断",
-    "Pi selected this Mac": "树莓派切回本机",
-    "Pi timed out": "树莓派连接超时",
-    "Quit": "退出",
-    "Screen locked": "屏幕已锁定",
-    "Secure input enabled": "安全输入已开启",
-    "Session changed": "用户已切换",
-    "Shortcut already in use": "快捷键冲突",
-    "Side buttons switch computers": "鼠标侧键切换电脑",
-    "Sleeping": "电脑休眠",
-    "Slot ": "位置 ",
-    "Target changed": "目标已变化",
-]
-func ui(_ en: String) -> String { chinese ? translations[en] ?? en : en }
-
 final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    lazy var pi = Pi { [unowned self] in attached }
+    lazy var settings = Settings(pi: pi, side: sideButtons) { [unowned self] in useSide($0) }
+    var welcomed = false
     var names = ["", ui("Local")] + (2...5).map { ui("Slot ") + String($0) }
     var returningUntil: Double?
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -44,7 +13,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // If AppKit stops servicing the tap, let the OS reclaim it and launchd restart us.
     var watchdog: DispatchSourceTimer?
     var lastReturn = -1.0, checked = 0.0
-    var slot = 1, last = 2
+    var slot = 1
     var banner: NSPanel?, timer: Timer?
     var locked = false, inactive = false, asleep = false
     // Optional: back and forward on a mouse walk through the computers.
@@ -60,14 +29,16 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.target = self
             m.tag = n
         }
+        menu.addItem(withTitle: "", action: nil, keyEquivalent: "").tag = 6 // What is wrong with the Pi.
         menu.addItem(.separator())
-        let side = menu.addItem(withTitle: ui("Side buttons switch computers"), action: #selector(toggleSide), keyEquivalent: "")
-        side.target = self
-        side.state = sideButtons ? .on : .off
+        menu.addItem(withTitle: ui("Settings…"), action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: ui("Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.delegate = self
         item.menu = menu
         item.button?.title = names[1]
+        NSApp.mainMenu = mainMenu { [unowned self] in openSettings() }
+        pi.changed = { [unowned self] in refreshed() }
+        refreshed()
 
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _,event,_ in
@@ -105,6 +76,8 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
             self.prepare()
             self.watchSide()
+            self.pi.catchUp()
+            self.welcome()
         }
         // Accessibility covers listening too. Ask for Input Monitoring only if it turns out not to.
         let trusted = AXIsProcessTrusted()
@@ -113,7 +86,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if permission() != nil {
             _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
         }
-        guard let reason = permission() else { show(ui("KM Switch ready")); return }
+        guard let reason = permission() else { show(ui("KM Switch ready")); welcome(); return }
         show(reason)
         item.button?.toolTip = reason
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
@@ -123,6 +96,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 timer.invalidate()
                 self.watchSide()
                 self.show(ui("KM Switch ready"))
+                self.welcome()
             } else if !trusted && AXIsProcessTrusted() {
                 exit(75) // This process may keep its old answer; launchd starts a fresh one.
             }
@@ -134,7 +108,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func prepare() {
         guard link == nil, !asleep, standby?.alive != true, attached else { return }
         standby = Link()
-        refreshNames()
+        pi.poll()
     }
 
     // Without its cable the Pi is not there. Do not ask for it on whatever network this Mac is on.
@@ -147,30 +121,57 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return pi != 0
     }
 
-    func menuWillOpen(_ menu: NSMenu) { if attached { refreshNames() } }
+    func menuWillOpen(_ menu: NSMenu) { pi.poll() }
 
-    func refreshNames() {
-        DispatchQueue.global().async {
-            let task = Process(), pipe = Pipe()
-            task.executableURL = URL(fileURLWithPath: Link.ssh)
-            task.arguments = ["kmctl status"]
-            task.standardOutput = pipe
-            task.standardError = FileHandle.nullDevice
-            do { try task.run() } catch { return }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            struct State: Decodable { let hosts: [String: [String]] }
-            guard let state = try? JSONDecoder().decode(State.self, from: data) else { return }
-            DispatchQueue.main.async {
-                for n in 2...5 {
-                    let label = state.hosts[String(n)]?.last ?? ""
-                    self.names[n] = label.isEmpty ? ui("Slot ") + String(n) : label
-                    self.item.menu?.item(withTag: n)?.title = "\(n)  \(self.names[n])"
-                }
-                if state.hosts[String(self.last)] == nil {
-                    self.last = state.hosts.keys.compactMap { Int($0) }.min() ?? 2
+    @objc func openSettings() { settings.show() }
+
+    // Nothing paired yet: show where that is done. Once, and not on top of a permission question.
+    func welcome() {
+        guard !welcomed, pi.reply != nil, link == nil, (unsafeReason ?? permission()) == nil else { return }
+        welcomed = true
+        if pi.computers.isEmpty { settings.show() }
+    }
+
+    func refreshed() {
+        let live = pi.problem == nil || pi.problem == .outdated
+        for n in 2...5 {
+            let c = pi.computer(n), m = item.menu?.item(withTag: n)
+            names[n] = c?.name ?? ui("Slot ") + String(n)
+            let state = switch c?.state {
+            case .connected: "Connected"
+            case .broken: "Needs pairing again"
+            default: "Offline"
+            }
+            m?.title = "\(n)  \(names[n])" + (live ? "  ·  " + ui(state) : "")
+            m?.isHidden = c == nil
+        }
+        let line = item.menu?.item(withTag: 6)
+        line?.isHidden = pi.problem == nil
+        line?.title = switch pi.problem {
+        case .unplugged: ui("The Pi is not connected")
+        case .silent: ui("The Pi does not answer")
+        case .starting: ui("Bluetooth is starting")
+        case .outdated: ui("The Pi needs an update")
+        case nil: ""
+        }
+        if slot > 1 { item.button?.title = names[slot] }
+        settings.update()
+        welcome()
+    }
+
+    // The link only says that a computer is not there. Ask whether it wants pairing again.
+    func away(_ n: Int) -> String {
+        let broken = { [unowned self] in pi.computer(n)?.state == .broken }
+        let text = { [unowned self] in names[n] + ui(broken() ? " needs pairing again" : " offline") }
+        if !broken() {
+            pi.refresh { [unowned self] in
+                // Leave the warning alone until input is back on this Mac.
+                DispatchQueue.main.asyncAfter(deadline: .now() + (link == nil ? 0 : 1)) { [unowned self] in
+                    if broken() && link == nil { show(text()) }
                 }
             }
         }
+        return text()
     }
 
     func show(_ text: String) {
@@ -224,9 +225,8 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func selectSlot(_ sender: NSMenuItem) { choose(sender.tag) }
 
-    @objc func toggleSide(_ sender: NSMenuItem) {
-        sideButtons.toggle()
-        sender.state = sideButtons ? .on : .off
+    func useSide(_ on: Bool) {
+        sideButtons = on
         UserDefaults.standard.set(sideButtons, forKey: "sideButtons")
         watchSide()
     }
@@ -276,7 +276,11 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func choose(_ requested: Int) {
         if returningUntil != nil { home(""); return }
-        let n = requested == 0 ? (link == nil ? last : 1) : requested
+        // Zero is Tab: back to this Mac, or to the computer used last.
+        guard let n = requested != 0 ? requested : link != nil ? 1 : pi.back else {
+            show(ui("Hold Control + Option and press the number. 1 is this Mac."))
+            return
+        }
         if n == 1 { home(""); return }
         guard let l = open() else { return }
         steps = 0
@@ -286,7 +290,8 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func step(_ d: Int) {
         guard returningUntil == nil else { return }
         let fresh = link == nil
-        guard let l = open() else { return }
+        // Not open() for a link we have: the way back to this Mac must not be blocked.
+        guard let l = link ?? open() else { return }
         if fresh { (l.target, steps) = (1, 0) }
         // The first status tells which computers are connected. Until then count.
         guard let s = l.status else { steps += d; return }
@@ -298,6 +303,8 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if link != nil { home(reason) } else { show(reason) }
             return nil
         }
+        // A number may mean another computer than the one the menu names.
+        if pi.unsure { pi.poll(); show(ui("Settings are being applied")); return nil }
         if link == nil {
             let plugged = attached
             if !plugged { standby?.close() } // It outlives the cable by some seconds.
@@ -332,13 +339,15 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if l.generation != s.generation { l.routing.switched() }
             l.generation = s.generation
             if first {
+                // The link was opened before a number changed.
+                if pi.unsure { home(ui("Settings are being applied")); return }
                 l.target = s.walk(from: l.target, steps)
                 steps = 0
                 if l.target == 1 { home(s.mask == 0 ? ui("No computer connected") : "") }
-                else if !s.connected(l.target) { home(names[l.target] + ui(" offline")) }
+                else if !s.connected(l.target) { home(away(l.target)) }
                 return
             }
-            if s.refused != 0 { lost(names[s.refused] + ui(" offline")); return }
+            if s.refused != 0 { lost(away(s.refused)); return }
             if s.slot == 1 {
                 if slot > 1 && !s.connected(slot) { lost(ui("Bluetooth disconnected")) }
                 else { home(ui("Pi selected this Mac")) }
@@ -360,7 +369,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             if slot != s.slot {
                 slot = s.slot
-                last = slot
+                pi.used(slot)
                 item.button?.title = names[slot]
                 show(ui("Input → ") + names[slot])
             }
@@ -368,7 +377,13 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catch { lost(ui("Pi disconnected")) }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { home(""); standby?.close() }
+    func applicationWillTerminate(_ notification: Notification) { 
+        home("")
+        standby?.close()
+        sideButtons = false
+        watchSide() // No click may wait for the Pi.
+        pi.finish()
+    }
 }
 
 var noCore = rlimit(rlim_cur: 0, rlim_max: 0)

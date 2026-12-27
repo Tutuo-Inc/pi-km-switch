@@ -1,0 +1,17 @@
+#!/bin/sh
+# Stands in for the Pi. The check writes status, and the optional next, answer and delay.
+cd "$(dirname "$0")" || exit 1
+# Take the reply before the delay, as a slow network would.
+reply=$(cat status)
+case $1 in
+    *'kmctl -'*)
+        IFS= read -r line
+        echo "$line" >> log
+        if [ -e answer ]; then cat answer; rm answer; exit 1; fi
+        if [ -e next ]; then mv next status; fi
+        reply=$(cat status)
+        echo '"ok"' ;;
+esac
+if [ -e delay ]; then mv delay taken; sleep "$(cat taken)"; fi
+[ -n "$reply" ] || exit 255
+echo "$reply"

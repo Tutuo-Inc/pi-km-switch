@@ -1,4 +1,5 @@
 # Slots 1 to 5. The key next to the space bar acts as Command (true, for a Mac) or as Alt (false, for a PC).
+# Only for computers without a type. The settings window stores one with each computer.
 swap_alt_gui = [true, true, true, false, false]
 # For a keyboard plugged into the Pi. Linux input key names.
 [hotkeys]

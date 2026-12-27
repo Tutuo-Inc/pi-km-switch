@@ -3,7 +3,7 @@ import socket
 import sys
 
 with socket.socket(socket.AF_UNIX) as s:
-    s.settimeout(10)
+    s.settimeout(40)  # a command may wait some 30 s for a pairing window that closes slowly
     s.connect('/run/km-switch/control')
     command = sys.stdin.readline() if sys.argv[1:] == ['-'] else ' '.join(sys.argv[1:] or ['status'])
     s.sendall((command.rstrip()+'\n').encode())

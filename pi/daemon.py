@@ -7,6 +7,7 @@ import re
 import signal
 import time
 import tomllib
+import unicodedata
 
 import feed
 from hid import AXES, EMPTY, REL, LINUX, REPORT, reports
@@ -25,12 +26,43 @@ def config(names, path='km.toml'):
     return [False, *swap], codes
 
 
+def label(words):
+    name = ' '.join(words)
+    if not 0 < len(name) <= 32 or any(unicodedata.category(c) == 'Cc' for c in name):
+        raise ValueError
+    return name
+
+
+async def edit(bt, op, n, *rest):
+    """What the settings window changes. n and every other argument come from outside."""
+    if op == 'pair' and not bt.window:
+        await bt.cancel()  # the last window may still be closing
+    match op, rest:
+        case 'pair', []:
+            if n not in bt.hosts:
+                raise ValueError
+            bt.pair(n, *bt.hosts[n][1:])
+        case 'pair', ['mac' | 'pc' as kind, *name] if n not in bt.hosts:
+            bt.pair(n, label(name), kind)
+        case 'rename', name:
+            bt.rename(n, label(name))
+        case 'type', ['mac' | 'pc' as kind]:
+            bt.retype(n, kind)
+        case 'move', ['2' | '3' | '4' | '5' as to]:
+            bt.move(n, int(to))
+        case 'forget', []:
+            await bt.forget(n)
+        case _:
+            raise ValueError
+
+
 class Router:
     def __init__(self, settings, send, pair):
         self.swap, (self.prefix, self.back, self.pairkey, *self.slots) = settings
         self.send, self.pair = send, pair
-        self.slot, self.previous = 1, 1
+        self.slot, self.previous = 1, 1  # slot 0: nowhere. previous 0: Tab has nothing to go back to.
         self.generation, self.feeding = 0, False
+        self.lent = None  # while the slot is a Mac session's choice: where it goes back to afterwards
         self.held = set()
         self.leader = self.timer = self.tap_until = None
         self.led = [0]*6
@@ -44,14 +76,21 @@ class Router:
         self.motion = [0]*4
         self.dirty.clear()
         self.leader = self.timer = self.tap_until = None
-        self.pending[self.slot].update(EMPTY)
+        if self.slot:
+            self.pending[self.slot].update(EMPTY)
         self.flush()
 
     def switch(self, n):
+        self.lent = None  # any choice made now stands
         if n != self.slot:
             self.reset()
-            self.slot, self.previous = n, self.slot
+            self.slot, self.previous = n, self.slot or self.previous
             self.generation += 1
+
+    def fence(self):
+        """A number changes its computer. Requests still on their way meant the old one."""
+        self.reset()
+        self.generation += 1
 
     def remove(self, dev):
         if dev == self.leader:
@@ -82,7 +121,9 @@ class Router:
             if key in self.slots or key == self.back:
                 # A held prefix still belongs to this keyboard across slot changes.
                 leader = self.leader
-                self.switch(self.previous if key == self.back else self.slots.index(key)+1)
+                n = self.previous if key == self.back else self.slots.index(key)+1
+                if n:
+                    self.switch(n)
                 self.leader = leader
                 return
             if key == self.pairkey:
@@ -114,7 +155,7 @@ class Router:
             for rid in tuple(pending):
                 if self.send(n, rid, EMPTY[rid]):
                     pending.remove(rid)
-        if self.dirty:
+        if self.dirty and self.slot:
             held = {k for _, k in self.held}
             if self.tap_until:
                 held.add(self.prefix)
@@ -214,8 +255,9 @@ async def main():
     from radio import Radio
     loop = asyncio.get_running_loop()
     loop.set_exception_handler(lambda *_: print('event failed'))
-    usb, bt = USB(), Radio()
-    r = Router(config(evdev.ecodes.ecodes),
+    swap, codes = config(evdev.ecodes.ecodes)
+    usb, bt = USB(), Radio(swap)
+    r = Router((bt.swap, codes),
                lambda n, i, b: usb.send(i, b) if n == 1 else bt.send(n, i, b),
                bt.pair_free)
     inputs = Inputs(evdev, r, bt)
@@ -228,23 +270,20 @@ async def main():
                 return
             if args == ['status']:
                 result = dict(active=r.slot, inputs=len(inputs.devices), **bt.status())
-            elif len(args) == 2 and args[0] == 'forget' and args[1] in bt.status()['unassigned']:
+            elif len(args) == 2 and args[0] == 'forget' and not bt.busy and args[1] in bt.status()['unassigned']:
                 await bt.unbond(args[1])
                 result = 'ok'
             elif len(args) == 2 and args[0] == 'passkey' and re.fullmatch('[0-9]{6}', args[1]):
                 bt.answer(int(args[1]))
                 result = 'ok'
-            elif len(args) >= 2 and args[1] in ('1','2','3','4','5'):
-                op, n, *label = args
-                n = int(n)
-                if op == 'switch':
-                    r.switch(n)
-                elif op == 'pair' and n > 1:
-                    bt.pair(n, ' '.join(label))
-                elif op == 'forget' and n > 1:
-                    await bt.forget(n)
-                else:
-                    raise ValueError
+            elif args == ['cancel']:
+                await bt.cancel()
+                result = 'ok'
+            elif len(args) == 2 and args[0] == 'switch' and args[1] in ('1','2','3','4','5'):
+                r.switch(int(args[1]))
+                result = 'ok'
+            elif len(args) >= 2 and args[1] in ('2','3','4','5'):
+                await edit(bt, args[0], int(args[1]), *args[2:])
                 result = 'ok'
             else:
                 raise ValueError

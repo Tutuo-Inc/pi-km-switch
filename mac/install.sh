@@ -11,10 +11,24 @@ if [[ -e "$app" && $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.
     echo 'Refusing to replace a different app.' >&2
     exit 1
 fi
+# bootout returns before the old copy is gone, and until then bootstrap fails with error 5.
 unload() {
-    if launchctl print "$domain/$label" >/dev/null 2>&1; then
-        launchctl bootout "$domain/$label"
-    fi
+    for _ in {1..75}; do
+        launchctl print "$domain/$label" >/dev/null 2>&1 || return 0
+        launchctl bootout "$domain/$label" 2>/dev/null || true
+        sleep .2
+    done
+    echo 'KM Switch does not quit. Restart this Mac and run this again.' >&2
+    return 1
+}
+load() {
+    for _ in {1..10}; do
+        if error=$(launchctl bootstrap "$domain" "$agent" 2>&1); then return 0; fi
+        sleep .5
+    done
+    echo "$error" >&2
+    echo 'KM Switch is installed but not running. Run this again.' >&2
+    return 1
 }
 case ${1-} in
     --uninstall)
@@ -65,4 +79,4 @@ unload
 rm -rf "$app"
 mv "$bundle" "$app"
 mv "$plist" "$agent"
-launchctl bootstrap "$domain" "$agent"
+load
