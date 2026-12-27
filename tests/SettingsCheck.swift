@@ -66,7 +66,8 @@ private func draw(_ name: String, _ window: NSWindow) {
     }
     for view in all(NSView.self, window) where !(view is NSText) && !view.isHiddenOrHasHiddenAncestor {
         guard let parent = view.superview, parent is NSStackView || parent is NSBox || parent is NSGridView else { continue }
-        check(parent.bounds.insetBy(dx: -3, dy: -3).contains(view.frame), "\(name): \(type(of: view)) \(view.frame) leaves \(parent.bounds)")
+        let frame = view.alignmentRect(forFrame: view.frame) // Up to macOS 15 the frame of a button includes its shadow.
+        check(parent.bounds.insetBy(dx: -3, dy: -3).contains(frame), "\(name): \(type(of: view)) \(frame) leaves \(parent.bounds)")
     }
     let path = "\(out)/\(name)-\(chinese ? "zh" : "en")-\(look).png"
     try! image.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
