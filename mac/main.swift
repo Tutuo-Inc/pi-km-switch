@@ -182,11 +182,15 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let p = NSPanel(contentRect: label.frame.insetBy(dx: -25, dy: -20), styleMask: [.borderless,.nonactivatingPanel],
                         backing: .buffered, defer: false)
         p.contentView?.addSubview(label)
-        p.level = .statusBar
+        // Above everything else, and higher up than where alerts open.
+        p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)))
         p.ignoresMouseEvents = true
         p.hidesOnDeactivate = false
         p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
-        p.center()
+        if let area = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+            p.setFrameOrigin(NSPoint(x: area.midX - p.frame.width / 2,
+                                     y: area.maxY - area.height * 0.1 - p.frame.height))
+        }
         p.orderFrontRegardless()
         banner = p
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { p.orderOut(nil) }
