@@ -85,6 +85,25 @@ struct Encoder {
         guard route.packet(0,0,0).suffix(5).elementsEqual([9,0,1,0,0]) else { exit(15) }
         input(iso,0,2)
         guard route.packet(0,0,0).suffix(5).elementsEqual([7,0,50,0,0]) else { exit(14) }
+        input(button,1,5)
+        input(alt,1)
+        route.letGo(0) // Option would change where a drag ends up
+        guard route.packet(0,0,0).dropFirst(6).elementsEqual([9,0,1,0,1, 9,0,1,0,0]) else { exit(20) }
+        input(alt,0)
+        input(button,0,5)
+        if route.dirty { exit(21) }
+
+        // Another program in front of this one, for so long and so often. When is it too much?
+        func limit(_ visit: Double, every period: Double) -> Double? {
+            var stray = Stray()
+            for time in stride(from: 0, to: 60, by: 0.004) {
+                _ = stray.update(1000 + time, time.truncatingRemainder(dividingBy: period) < visit)
+                if stray.total > 0.3 { return time }
+            }
+            return nil
+        }
+        guard let once = limit(60, every: 60), once < 0.35, let fight = limit(0.19, every: 0.2), fight < 0.5,
+              let nagging = limit(0.01, every: 0.2), nagging < 10, limit(0.05, every: 4) == nil else { exit(22) }
 
         for slot in [3,4] {
             let epoch = UInt32(slot - 2)

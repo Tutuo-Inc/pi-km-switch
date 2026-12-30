@@ -48,6 +48,24 @@ extension Key {
     }
 }
 
+// How long another program was in front during secure input. It gets the keystrokes then. Short visits add
+// up until there were none for three seconds.
+struct Stray {
+    private(set) var total = 0.0
+    private var out = false, last: Double?, seen = 0.0
+
+    // True when a visit begins or ends. It may have begun right after the last look.
+    mutating func update(_ now: Double, _ other: Bool) -> Bool {
+        if other {
+            total += now - (last ?? now)
+            seen = now
+        } else if now - seen > 3 { total = 0 }
+        last = now
+        defer { out = other }
+        return other != out
+    }
+}
+
 struct Routing {
     // Virtual key code (Carbon), keyboard usage (raw HID). Tab is index zero.
     static let shortcuts = [(48,43), (18,30), (19,31), (20,32), (21,33), (23,34)]
@@ -116,6 +134,13 @@ struct Routing {
         localModifiers.removeAll()
         pending = pending.filter { held[$0] != [device] }
         for k in held.keys where held[k]?.contains(device) == true { _ = input(device, k, 0, now) }
+    }
+
+    // Everything at once, when input starts to come another way. A modifier not sent yet stays unsent.
+    mutating func letGo(_ now: Double) {
+        localModifiers.removeAll()
+        pending.removeAll()
+        for (key, devices) in held { for device in devices { _ = input(device, key, 0, now) } }
     }
 
     mutating func packet(_ generation: UInt32, _ target: Int, _ now: Double) -> [UInt8] {

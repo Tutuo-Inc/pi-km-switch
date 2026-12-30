@@ -49,7 +49,8 @@ final class Capture {
         if link.routing.full { app.lost(ui("Input queue full")) }
     }
 
-    // Escape even if raw HID fails or the modifiers predate capture.
+    // Escape even if raw HID fails or the modifiers predate capture. Software may press this, too: for
+    // someone who controls this Mac from afar it is the only way back.
     private func escape(_ event: CGEvent) -> Bool {
         guard event.type == .keyDown, event.flags.contains([.maskControl,.maskAlternate]),
               event.flags.intersection([.maskShift,.maskCommand]).isEmpty,
@@ -123,9 +124,7 @@ final class Capture {
 
     // Keys held right now went to local applications. Only their releases may pass the tap.
     func adopt() {
-        for key: CGKeyCode in 0...127 where CGEventSource.keyState(.hidSystemState, key: key) {
-            localKeys.insert(key)
-        }
+        localKeys = Set((0...127).filter { CGEventSource.keyState(.hidSystemState, key: $0) })
         localKeys.remove(57) // Caps Lock is latched, not a reliable physical down.
         for code in Key.sides.keys where localKeys.contains(CGKeyCode(code)) {
             app.link?.routing.localModifiers.insert(Key(virtual: code)!)
@@ -157,20 +156,20 @@ final class Capture {
         hidden.toggle()
         natural = Pointer.natural
         // Neither way reports the releases of what the other one saw pressed.
-        let time = ProcessInfo.processInfo.systemUptime
-        for device in devices.map({ UInt(bitPattern: Unmanaged.passUnretained($0).toOpaque()) }) + [0, 1] {
-            app.link?.routing.gone(device, time)
-        }
+        app.link?.routing.letGo(ProcessInfo.processInfo.systemUptime)
         adopt()
     }
 
     func typed(_ event: NSEvent) {
+        look() // Secure input may have begun since the last time.
         let code = Int(event.keyCode)
         guard let original = event.cgEvent, !escape(original), hidden, Pointer.real(original),
               event.type == .flagsChanged || !event.isARepeat, let key = Key(virtual: code) else { return }
-        if code == 57 { // One event each time the lock changes.
+        if code == 57 { // One event each time the lock changes. macOS ignores shorter presses than this.
             take(1, key, 1)
-            take(1, key, 0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                if app.capture === self { self.take(1, key, 0) }
+            }
             return
         }
         let down = event.type == .flagsChanged ? event.modifierFlags.rawValue & Key.sides[code, default: 0] != 0
@@ -226,14 +225,13 @@ final class Capture {
     // Forwarding goes on, and the tap keeps their first strokes away from this Mac.
     func remove(_ dev: IOHIDDevice) {
         guard let i = devices.firstIndex(of: dev) else { return }
-        let gone = devices.remove(at: i)
-        letters[gone] = nil
-        app.link?.routing.gone(UInt(bitPattern: Unmanaged.passUnretained(gone).toOpaque()),
-                               ProcessInfo.processInfo.systemUptime)
+        let gone = devices.remove(at: i), time = ProcessInfo.processInfo.systemUptime
+        app.link?.routing.gone(UInt(bitPattern: Unmanaged.passUnretained(gone).toOpaque()), time)
+        // Events do not tell which keyboard they came from.
+        if letters.removeValue(forKey: gone) != nil { app.link?.routing.gone(1, time) }
         if (touch || hidden) && IOHIDDeviceConformsTo(gone, 1, 2) {
             // An unrelated wireless mouse can sleep during a trackpad drag.
-            app.link?.routing.releaseButtons(ProcessInfo.processInfo.systemUptime,
-                                             keeping: NSEvent.pressedMouseButtons)
+            app.link?.routing.releaseButtons(time, keeping: NSEvent.pressedMouseButtons)
         }
         release(gone)
     }

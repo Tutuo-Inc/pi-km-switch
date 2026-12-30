@@ -14,7 +14,7 @@ You need an awake, unlocked Mac, a Raspberry Pi 4B, a microSD card (16 GB or lar
 
 - **Tested on one desk.** Pi 4B rev 1.4 (4 GB), macOS 26.7, Bluetooth keyboard and Logitech Bluetooth mouse. Three targets together (macOS 15.8, macOS 27.2, Windows 11) reconnected after link loss and Pi restart. The 15.8 Mac also reconnected after its own restart, and we tried every action of the settings window with it.
 - **Untested.** Imager and `./prepare.py` on a physical card (a copy of the image prepared with the same code booted twice on a real Pi 4B), Pi 5, Zero, a fourth target, pairing this version from the other computer’s own Bluetooth settings (we started it from the Pi by remote control), iPad, wake from sleep and the built-in MacBook keyboard.
-- **Partly tested.** While a password prompt is open on the Mac, input takes another way to the app. That one has only been tested with simulated input. The app’s decoder read movement, clicks and two-finger scrolling correctly from a MacBook trackpad on macOS 27.2. Forwarding them to another computer and Magic Mouse are untested. Scrolling moves in wheel steps. Other gestures are unavailable.
+- **Partly tested.** While a password prompt is open on the Mac, input takes another way to the app. That one leaves out media keys and has only been tested with simulated input. The app’s decoder read movement, clicks and two-finger scrolling correctly from a MacBook trackpad on macOS 27.2. Forwarding them to another computer and Magic Mouse are untested. Scrolling moves in wheel steps. Other gestures are unavailable.
 
 Use any number of wired, USB receiver or Bluetooth keyboards and mice together. All keys pass through, including international and media keys, plus up to eight mouse buttons. Hold up to six ordinary keys plus modifiers.
 
@@ -44,7 +44,7 @@ To switch with a mouse, turn on **Side buttons switch computers** in the setting
 
 A keyboard and mouse plugged directly into the Pi should work without the app. Hold Caps Lock and press 1–5. This has only been tested with simulated devices.
 
-**Check the menu bar before typing a password. Stop typing at a connection warning.** KM Switch ignores input for 0.8 seconds, then returns control to the Mac. Lock and sleep return control immediately. A password prompt on the Mac does not interrupt your work on the other computer, though a key pressed at the very moment it opens can still land in it. If it keeps taking the keyboard, control returns to the Mac and a message names the program.
+**Check the menu bar before typing a password. Stop typing at a connection warning.** KM Switch ignores input for 0.8 seconds, then returns control to the Mac. Lock and sleep return control immediately. A password prompt on the Mac does not interrupt your work on the other computer, but it lets go of keys and buttons you are holding down. A key pressed at the very moment it opens can still land in it. If a program keeps taking the keyboard, control returns to the Mac and a message names it.
 
 ## Get help
 

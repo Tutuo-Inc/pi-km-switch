@@ -23,7 +23,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var steps = 0
     // What to put back on return: the program that was in front and its input source.
     var before: NSRunningApplication?, source: TISInputSource?
-    var astray: Double?, quiet: UnsafeMutableRawPointer?
+    var stray = Stray(), visitor: String?, quiet: UnsafeMutableRawPointer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -72,6 +72,11 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             (NSWorkspace.sessionDidResignActiveNotification, { self.inactive = true; self.home(ui("Session changed")) }),
             (NSWorkspace.sessionDidBecomeActiveNotification, { self.inactive = false })] {
             workspace.addObserver(forName: name, object: nil, queue: .main) { _ in change() }
+        }
+        // Asking for the front program during a short visit still gives us.
+        workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) {
+            let app = $0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if app != .current { self.visitor = app?.localizedName }
         }
         for state in [true, false] {
             let name = Notification.Name("com.apple.screenIs" + (state ? "Locked" : "Unlocked"))
@@ -215,6 +220,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func leave() {
         let secure = IsSecureEventInputEnabled()
         if capture == nil { // On the way out. Later calls only pass over what came to the front meanwhile.
+            visitor = nil
             if let front = NSWorkspace.shared.frontmostApplication, front != .current {
                 before = front
                 // In a password field macOS picks a source of its own for the time being. Leave that alone.
@@ -247,24 +253,24 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // While the keyboards are hidden, keystrokes go to the front program. True if that stays another one.
+    // Under secure input keystrokes pass by the tap and go to the front program. When that is another one,
+    // take its place. True if that does not last.
     func strays(_ now: Double) -> Bool {
-        guard capture?.hidden == true, !NSApp.isActive else {
-            astray = nil
-            return false
+        let other = capture != nil && IsSecureEventInputEnabled() && !NSApp.isActive
+        if stray.update(now, other) {
+            if other {
+                link?.routing.gone(1, now) // Releases go there, too.
+                leave()
+            } else { capture?.adopt() }
         }
-        guard let since = astray else {
-            astray = now
-            leave()
-            return false
-        }
-        return now - since > 0.3
+        return stray.total > 0.3
     }
 
     func lost(_ reason: String) {
         guard capture != nil else { home(reason); return }
         guard returningUntil == nil else { return } // Never push the way back further out.
         returningUntil = ProcessInfo.processInfo.systemUptime + 0.8
+        link?.close() // The other computer lets go of every key at once.
         watchdog?.schedule(deadline: .now() + 1)
         show(reason + ui(" · Returning locally"))
     }
@@ -275,7 +281,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastReturn = ProcessInfo.processInfo.systemUptime
         timer?.invalidate()
         let old = capture, stream = link
-        (capture, link, astray) = (nil, nil, nil)
+        (capture, link, stray) = (nil, nil, Stray())
         old?.stop()
         hush(false)
         comeBack()
@@ -386,18 +392,15 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let l = link else { return }
         if let reason = unsafeReason { home(reason); return }
         let now = ProcessInfo.processInfo.systemUptime
+        hush(capture != nil && NSApp.isActive) // Our own shortcuts still work until then.
+        capture?.look()
+        let strays = self.strays(now)
         if let until = returningUntil {
-            if now >= until { home("") }
+            if strays || now >= until { home("") }
             return
         }
         watchdog?.schedule(deadline: .now() + 2)
-        hush(capture != nil && NSApp.isActive) // Our own shortcuts still work until then.
-        capture?.look()
-        if strays(now) {
-            let name = NSWorkspace.shared.frontmostApplication?.localizedName ?? "macOS"
-            home(String(format: ui("“%@” is asking for a password"), name))
-            return
-        }
+        if strays { home(String(format: ui("“%@” is asking for a password"), visitor ?? "macOS")); return }
         if now - checked > 0.25 {
             checked = now
             capture?.checkSurface()

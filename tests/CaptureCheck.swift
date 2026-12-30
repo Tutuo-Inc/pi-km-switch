@@ -124,6 +124,11 @@ struct CaptureCheck {
                                 wheel2: 0, wheel3: 0)!
             post(event)
         }
+        expect("Caps Lock", [[7,57,1],[7,57,0]]) {
+            post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_CapsLock), keyDown: true)!)
+            if sent != [[7,57,1]] { sent.append([]) } // Not that short.
+            run(0.2)
+        }
         Pointer.origin = 0
         expect("a keystroke that software made", []) { press(kVK_ANSI_A) }
         Pointer.origin = Int64(getpid())
