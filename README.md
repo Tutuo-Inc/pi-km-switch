@@ -44,7 +44,7 @@ To switch with a mouse, turn on **Side buttons switch computers** in the setting
 
 A keyboard and mouse plugged directly into the Pi should work without the app. Hold Caps Lock and press 1–5. This has only been tested with simulated devices.
 
-**Check the menu bar before typing a password. Stop typing at a connection warning.** KM Switch ignores input for 0.8 seconds, then returns control to the Mac. Lock, sleep and Mac secure input return control immediately.
+**Check the menu bar before typing a password. Stop typing at a connection warning.** KM Switch ignores input for 0.8 seconds, then returns control to the Mac. Lock and sleep return control immediately. While a program on the Mac is asking for a password, the keyboard can pause for up to five seconds. If that takes longer, control returns to the Mac.
 
 ## Get help
 

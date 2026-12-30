@@ -74,6 +74,8 @@ plutil -insert RunAtLoad -bool YES "$plist"
 plutil -insert KeepAlive -dictionary "$plist"
 plutil -insert KeepAlive.SuccessfulExit -bool NO "$plist"
 plutil -insert LimitLoadToSessionType -string Aqua "$plist"
+# Without this macOS runs it behind every other program. On a busy Mac the pointer then stutters.
+plutil -insert ProcessType -string Interactive "$plist"
 mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents"
 unload
 rm -rf "$app"

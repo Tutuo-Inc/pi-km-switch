@@ -18,10 +18,9 @@ final class Capture {
     let manager = IOHIDManagerCreate(nil, IOHIDManagerOptions.independentDevices.rawValue)
     var tap: CFMachPort?
     var began = UInt64.max
-    var source: TISInputSource?
-    var caps = false, pointer = CGPoint.zero
+    var caps: Bool?, pointer = CGPoint.zero
     var system: io_connect_t = 0
-    var devices = [IOHIDDevice]()
+    var devices = [IOHIDDevice](), letters = [IOHIDDevice: IOHIDElement]()
     var localKeys = Set<CGKeyCode>(), localButtons = Set<Int64>()
 
     private var touch = false, decoder = Pointer()
@@ -54,10 +53,10 @@ final class Capture {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
         guard service != 0 else { return false }
         defer { IOObjectRelease(service) }
+        var lock = false
         guard IOServiceOpen(service, mach_task_self_, UInt32(kIOHIDParamConnectType), &system) == 0,
-              IOHIDGetModifierLockState(system, Int32(kIOHIDCapsLockState), &caps) == 0 else { return false }
-        source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
-        guard source != nil else { return false }
+              IOHIDGetModifierLockState(system, Int32(kIOHIDCapsLockState), &lock) == 0 else { return false }
+        caps = lock
         pointer = CGEvent(source: nil)?.location ?? .zero
         let matches = [(1,6), (1,2), (1,7), (12,1)].map {
             ["DeviceUsagePage": $0.0, "DeviceUsage": $0.1]
@@ -69,21 +68,9 @@ final class Capture {
         guard IOHIDManagerOpen(manager, 0) == 0 else { return false }
         for dev in IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> ?? [] { add(dev) }
         // Some mice also claim keyboard conformance. Require actual typing keys.
-        let letter = ["UsagePage": 7, "Usage": 4] as CFDictionary
-        guard devices.contains(where: { dev in
-                  guard let elements = IOHIDDeviceCopyMatchingElements(dev, letter, 0) else { return false }
-                  return CFArrayGetCount(elements) > 0
-              }) else { return false }
+        guard !letters.isEmpty else { return false }
 
-        // Only releases already owed to local applications may pass the tap.
-        for key: CGKeyCode in 0...127 where CGEventSource.keyState(.hidSystemState, key: key) {
-            localKeys.insert(key)
-        }
-        localKeys.remove(57) // Caps Lock is latched, not a reliable physical down.
-        for (key, usage) in [(59,224),(62,228),(58,226),(61,230),
-                             (56,225),(60,229),(55,227),(54,231)] where localKeys.contains(CGKeyCode(key)) {
-            app.link?.routing.localModifiers.insert(Key(page: 7, usage: usage))
-        }
+        adopt()
         checkSurface()
         // Buttons 0 to 7. Remember releases still owed to the local Mac.
         for i in 0..<8 where NSEvent.pressedMouseButtons & (1 << i) != 0 { localButtons.insert(Int64(i)) }
@@ -128,11 +115,39 @@ final class Capture {
         return CGEvent.tapIsEnabled(tap: port)
     }
 
+    // Keys held right now went to local applications. Only their releases may pass the tap.
+    func adopt() {
+        for key: CGKeyCode in 0...127 where CGEventSource.keyState(.hidSystemState, key: key) {
+            localKeys.insert(key)
+        }
+        localKeys.remove(57) // Caps Lock is latched, not a reliable physical down.
+        for (key, usage) in [(59,224),(62,228),(58,226),(61,230),
+                             (56,225),(60,229),(55,227),(54,231)] where localKeys.contains(CGKeyCode(key)) {
+            app.link?.routing.localModifiers.insert(Key(page: 7, usage: usage))
+        }
+    }
+
     // A busy Mac may pause the tap for a moment. Resume it; false means it is lost.
     func holding() -> Bool {
         guard let tap else { return false }
         if !CGEvent.tapIsEnabled(tap: tap) { CGEvent.tapEnable(tap: tap, enable: true) }
         return CGEvent.tapIsEnabled(tap: tap)
+    }
+
+    // Secure input alone says little. Ask macOS whether it still lets us read the keyboards.
+    var hidden: Bool {
+        guard IsSecureEventInputEnabled() else { return false }
+        let value = UnsafeMutablePointer<Unmanaged<IOHIDValue>>.allocate(capacity: 1)
+        defer { value.deallocate() }
+        return letters.contains { IOHIDDeviceGetValue($0.key, $0.value, value) == kIOReturnNotPermitted }
+    }
+
+    // Releases get lost while the keyboards are hidden. Mice stay readable and go on.
+    func letGo() {
+        for dev in letters.keys {
+            app.link?.routing.gone(UInt(bitPattern: Unmanaged.passUnretained(dev).toOpaque()),
+                                   ProcessInfo.processInfo.systemUptime)
+        }
     }
 
     // Discover through the manager, open only individually vetted physical devices.
@@ -143,6 +158,8 @@ final class Capture {
               !(prop("VendorID") as? Int == gadget.vendor && prop("ProductID") as? Int == gadget.product),
               IOHIDDeviceOpen(dev, 0) == 0 else { return }
         devices.append(dev)
+        let letter = ["UsagePage": 7, "Usage": 4] as CFDictionary
+        letters[dev] = (IOHIDDeviceCopyMatchingElements(dev, letter, 0) as? [IOHIDElement])?.first
         IOHIDDeviceRegisterInputValueCallback(dev, { _,result,_,value in
             guard result == 0 else { app.lost(ui("Cannot read input")); return }
             let d = IOHIDElementGetDevice(IOHIDValueGetElement(value))
@@ -157,7 +174,6 @@ final class Capture {
                   !k.motion || IOHIDElementIsRelative(e), IOHIDValueGetLength(value) <= 4 else { return }
             if c.touch && (k.page == 9 || k.page == 1 && k.usage != 56) { return }
             if app.sideButtons && k.page == 9 && (4...5).contains(k.usage) { return } // The tap has these.
-            if IsSecureEventInputEnabled() { app.home(ui("Secure input enabled")); return }
             let id = UInt(bitPattern: Unmanaged.passUnretained(d).toOpaque())
             if let n = link.routing.input(id, k, IOHIDValueGetIntegerValue(value), ProcessInfo.processInfo.systemUptime) {
                 if n < 2 {
@@ -177,6 +193,7 @@ final class Capture {
     func remove(_ dev: IOHIDDevice) {
         guard let i = devices.firstIndex(of: dev) else { return }
         let gone = devices.remove(at: i)
+        letters[gone] = nil
         app.link?.routing.gone(UInt(bitPattern: Unmanaged.passUnretained(gone).toOpaque()),
                                ProcessInfo.processInfo.systemUptime)
         if touch && IOHIDDeviceConformsTo(gone, 1, 2) {
@@ -199,9 +216,8 @@ final class Capture {
         IOHIDManagerClose(manager, 0)
         devices.forEach(release)
         if system != 0 {
-            if source != nil { IOHIDSetModifierLockState(system, Int32(kIOHIDCapsLockState), caps) }
+            if let caps { IOHIDSetModifierLockState(system, Int32(kIOHIDCapsLockState), caps) }
             IOServiceClose(system)
         }
-        if let source { TISSelectInputSource(source) }
     }
 }

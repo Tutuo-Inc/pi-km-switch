@@ -185,6 +185,7 @@ final class Settings: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSMenuDel
         endRename()
         timer?.invalidate()
         timer = nil
+        if NSApp.isActive { NSApp.hide(nil) } // Or the keyboard goes nowhere until a click.
     }
 
     // Hidden behind other windows it asks for nothing, unless a computer is pairing.

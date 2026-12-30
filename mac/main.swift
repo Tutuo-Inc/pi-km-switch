@@ -21,6 +21,9 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var sideTap: CFMachPort?
     var sidePressed = Set<Int64>()
     var steps = 0
+    // What to put back on return: the program that was in front and its input source.
+    var before: NSRunningApplication?, source: TISInputSource?
+    var hidden: Double?, warned = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -56,6 +59,10 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let id = EventHotKeyID(signature: 0x4b4d5357, id: UInt32(n))
             if RegisterEventHotKey(UInt32(shortcut.0), UInt32(controlKey | optionKey), id,
                                    GetApplicationEventTarget(), 0, &ref) != noErr { show(ui("Shortcut already in use")) }
+        }
+        // Under secure input keystrokes pass by the tap and end up in the front program, here. Drop them.
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [unowned self] in
+            link == nil ? $0 : nil
         }
         let workspace = NSWorkspace.shared.notificationCenter
         for (name, change) in [(NSWorkspace.willSleepNotification, { self.asleep = true; self.home(ui("Sleeping")) }),
@@ -127,7 +134,8 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Nothing paired yet: show where that is done. Once, and not on top of a permission question.
     func welcome() {
-        guard !welcomed, pi.reply != nil, link == nil, (unsafeReason ?? permission()) == nil else { return }
+        guard !welcomed, pi.reply != nil, link == nil, !IsSecureEventInputEnabled(),
+              (unsafeReason ?? permission()) == nil else { return }
         welcomed = true
         if pi.computers.isEmpty { settings.show() }
     }
@@ -174,7 +182,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return text()
     }
 
-    func show(_ text: String) {
+    func show(_ text: String, for seconds: Double = 2) {
         banner?.orderOut(nil)
         let label = NSTextField(labelWithString: text)
         label.font = .systemFont(ofSize: 19, weight: .medium)
@@ -187,6 +195,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)))
         p.ignoresMouseEvents = true
         p.hidesOnDeactivate = false
+        p.canHide = false
         p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
         if let area = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
             p.setFrameOrigin(NSPoint(x: area.midX - p.frame.width / 2,
@@ -194,7 +203,61 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         p.orderFrontRegardless()
         banner = p
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { p.orderOut(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { p.orderOut(nil) }
+    }
+
+    // While input is elsewhere KM Switch is the front program. A password field here then loses the focus,
+    // and secure input that another program turns on meanwhile does not hide the keyboards from us.
+    // macOS keeps a program that takes a password in front, unless the user asks for another one or the
+    // other one takes passwords too. The user did ask for input to be elsewhere, but macOS cannot tell.
+    func leave() {
+        let secure = IsSecureEventInputEnabled()
+        if capture == nil { // On the way out. Later calls only pass over what came to the front meanwhile.
+            if let front = NSWorkspace.shared.frontmostApplication, front != .current {
+                before = front
+                // In a password field macOS picks a source of its own for the time being. Leave that alone.
+                source = secure ? nil : TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+            } else if NSApp.keyWindow != nil { before = nil } // Our own settings.
+            // Else a quick second trip: the last program is still on its way back to the front.
+        }
+        guard !NSApp.isActive else { return }
+        if secure { EnableSecureEventInput() }
+        NSApp.activate(ignoringOtherApps: true)
+        if secure { DisableSecureEventInput() }
+    }
+
+    func comeBack() {
+        let front = NSWorkspace.shared.frontmostApplication
+        // Leave alone what came to the front meanwhile. After a quick return the old one is still listed.
+        guard let old = before, front == nil || front == old || front == .current else { return }
+        if let source { TISSelectInputSource(source) }
+        if #available(macOS 14, *) { NSApp.yieldActivation(to: old) }
+        if old.isTerminated || !old.activate(options: []) { NSApp.hide(nil) } // macOS picks the next one.
+    }
+
+    // Secure input that began before KM Switch came to the front does hide them, until it ends.
+    // Hold the keyboards for that long. True once it took too long, or if another program stays in
+    // front: keystrokes go there then.
+    func waits(_ now: Double) -> Bool {
+        guard let c = capture, c.hidden else {
+            guard hidden != nil else { return false }
+            leave() // Then the next time does not hide them.
+            capture?.adopt()
+            if warned { show(ui("Input → ") + names[slot]) }
+            (hidden, warned) = (nil, false)
+            return false
+        }
+        guard let since = hidden else {
+            hidden = now
+            c.letGo()
+            leave()
+            return false
+        }
+        if !warned && now - since > 0.3 {
+            warned = true
+            show(ui("Another program is asking for a password"), for: 5)
+        }
+        return now - since > (NSApp.isActive ? 5 : 0.3)
     }
 
     func lost(_ reason: String) {
@@ -213,7 +276,9 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let old = capture, stream = link
         capture = nil
         link = nil
+        (hidden, warned) = (nil, false)
         old?.stop()
+        comeBack()
         watchdog?.cancel()
         watchdog = nil
         stream?.close()
@@ -269,9 +334,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     var unsafeReason: String? {
-        if locked || inactive || asleep { return ui("Mac locked or asleep") }
-        if IsSecureEventInputEnabled() { return ui("Secure input enabled") }
-        return nil
+        locked || inactive || asleep ? ui("Mac locked or asleep") : nil
     }
 
     func choose(_ requested: Int) {
@@ -311,6 +374,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             link = !plugged ? nil : standby?.alive == true ? standby : Link()
             standby = nil
             guard link != nil else { show(ui("Cannot connect to Pi")); return nil }
+            leave()
             let t = Timer(timeInterval: 0.004, repeats: true) { _ in self.tick() }
             RunLoop.main.add(t, forMode: .common)
             timer = t
@@ -327,6 +391,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         watchdog?.schedule(deadline: .now() + 2)
+        if waits(now) { home(ui("Another program is asking for a password")); return }
         if now - checked > 0.25 {
             checked = now
             capture?.checkSurface()

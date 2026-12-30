@@ -60,6 +60,14 @@ struct Encoder {
         route.localModifiers = [ctrl, alt]
         route.gone(1, 0) // switched off with the shortcut still down
         if !route.localModifiers.isEmpty { exit(11) }
+        input(alt, 1)
+        route.gone(1, 0) // a lone Option would open a menu on Windows
+        input(alt, 0)
+        if route.dirty { exit(18) }
+        input(button, 1)
+        input(ctrl, 1)
+        route.gone(1, 0)
+        guard route.packet(0,0,0).dropFirst(6).elementsEqual([9,0,1,0,1, 9,0,1,0,0]) else { exit(19) }
 
         let iso = Key(page: 7, usage: 50), eighth = Key(page: 9, usage: 8)
         input(iso,1,1)

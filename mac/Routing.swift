@@ -95,9 +95,10 @@ struct Routing {
         }
     }
 
-    // A device that left can no longer report its releases.
+    // A device that left can no longer report its releases. A modifier not sent yet stays unsent.
     mutating func gone(_ device: UInt, _ now: Double) {
         localModifiers.removeAll()
+        pending = pending.filter { held[$0] != [device] }
         for k in held.keys where held[k]?.contains(device) == true { _ = input(device, k, 0, now) }
     }
 

@@ -6,7 +6,13 @@ Leave the keyboard and mouse on the Mac so login and local input work with the P
 
 While forwarding, the app reads physical HID devices without taking exclusive control. It skips virtual devices and the Pi gadget. An event tap blocks local delivery and pins the pointer by warping it back. A disappearing device releases its keys and rejoins on return. On a normal return the app restores Caps Lock and the input source.
 
-Raw keys precede macOS modifier remapping. The tap also catches the two shortcuts back to the Mac if raw input fails or modifiers predate capture. With remapped keys, the local shortcut can differ from the physical one used while forwarding. The app stops on lock, sleep or secure input. A network failure gives the user a short pause to stop typing. See [failure modes](../SECURITY.md).
+Raw keys precede macOS modifier remapping. The tap also catches the two shortcuts back to the Mac if raw input fails or modifiers predate capture. With remapped keys, the local shortcut can differ from the physical one used while forwarding. The app stops on lock or sleep. A network failure gives the user a short pause to stop typing. See [failure modes](../SECURITY.md).
+
+While any program on the Mac uses secure input, usually for a password field, macOS shows keyboards only to the front program and lets keystrokes pass by the tap. A test browser in the background is enough. So KM Switch is the front program while input is elsewhere, drops keystrokes that reach it, and hands the front back on return. Secure input that begins meanwhile then changes nothing. If it began earlier, or while another program had come to the front, macOS hides the keyboards until it ends. The app checks that with a read, releases the keys held on the other computer, comes to the front again and waits. The mouse goes on. After five seconds it returns to the Mac. If it cannot get to the front, keystrokes go to the program there, so it returns after 0.3 seconds. The process ID that macOS lists for secure input is the front program’s, not that of the one that asked for it.
+
+macOS does not let others in front of a program that takes a password, unless the user asked for it or they use secure input themselves. It cannot tell that someone asked for input to be on another computer. So if any program has secure input on when the app comes to the front, the app turns it on too, for that one request. The keystrokes then stay out of the password field.
+
+The login item is marked as interactive. As an ordinary background job it ran behind every other program. On a Mac with a load of 33 on 24 cores a round trip to the Pi then took 19 ms in the middle and 35 ms at the 99th percentile, against 4 and 6 ms.
 
 ## Touch surfaces
 
