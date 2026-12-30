@@ -30,6 +30,22 @@ struct Key: Hashable {
     var shiftOrCommand: Bool { page == 7 && [225,227,229,231].contains(usage) }
     var control: Bool { page == 7 && [224,228].contains(usage) }
     var option: Bool { page == 7 && [226,230].contains(usage) }
+
+    // Keyboard usages of the virtual key codes 0 to 127. Zero: none.
+    static let usages: [UInt8] = [
+        4,22,7,9,11,10,29,27,6,25,100,5,20,26,8,21,     28,23,30,31,32,33,35,34,46,38,36,45,37,39,48,18,
+        24,47,12,19,40,15,13,52,14,51,49,54,56,17,16,55, 43,44,53,42,0,41,231,227,225,57,226,224,229,230,228,0,
+        108,99,0,85,0,87,0,83,128,129,127,84,88,0,86,109, 110,103,98,89,90,91,92,93,94,95,111,96,97,137,135,133,
+        62,63,64,60,65,66,145,68,144,104,107,105,0,67,101,69, 0,106,73,74,75,76,61,77,59,78,58,80,79,81,82,0]
+    // Which side of a modifier is down, by virtual key code (NX_DEVICE masks).
+    static let sides: [Int: UInt] = [59: 1, 56: 2, 60: 4, 55: 8, 54: 0x10, 58: 0x20, 61: 0x40, 62: 0x2000]
+}
+
+extension Key {
+    init?(virtual code: Int) {
+        guard Self.usages.indices.contains(code), Self.usages[code] != 0 else { return nil }
+        self.init(page: 7, usage: Int(Self.usages[code]))
+    }
 }
 
 struct Routing {

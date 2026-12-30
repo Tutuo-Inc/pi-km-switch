@@ -17,3 +17,7 @@ jobs:
           command -v shellcheck || brew install shellcheck
           shellcheck km *.sh pi/*.sh mac/*.sh
       - run: SIGN_IDENTITY=- ./mac/install.sh --build "$RUNNER_TEMP"
+      # Types and clicks for real, so only here.
+      - run: |
+          swiftc -j 1 mac/{Capture,Routing,Pointer,Text}.swift tests/CaptureCheck.swift -o "$RUNNER_TEMP/capture-check"
+          "$RUNNER_TEMP/capture-check"

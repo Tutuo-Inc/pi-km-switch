@@ -41,12 +41,23 @@ final class Capture {
     }
 
     private func point(_ event: CGEvent) {
-        guard touch, app.returningUntil == nil, let link = app.link else { return }
-        for (key, value) in decoder.read(event, natural: natural) {
+        guard touch || hidden, app.returningUntil == nil, let link = app.link else { return }
+        for (key, value) in decoder.read(event, natural: natural, wheels: hidden) {
             // Device pointers are nonzero. The tap combines all pointing devices.
             _ = link.routing.input(0, key, value, ProcessInfo.processInfo.systemUptime)
         }
         if link.routing.full { app.lost(ui("Input queue full")) }
+    }
+
+    // Escape even if raw HID fails or the modifiers predate capture.
+    private func escape(_ event: CGEvent) -> Bool {
+        guard event.type == .keyDown, event.flags.contains([.maskControl,.maskAlternate]),
+              event.flags.intersection([.maskShift,.maskCommand]).isEmpty,
+              Routing.shortcuts.prefix(2).contains(where: {
+                  $0.0 == Int(event.getIntegerValueField(.keyboardEventKeycode)) }),
+              event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return false }
+        app.home("")
+        return true
     }
 
     func start() -> Bool {
@@ -83,17 +94,12 @@ final class Capture {
                 }
                 if app.side(event) { return nil }
                 let key = CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
-                // Escape even if raw HID fails or the modifiers predate capture.
-                if type == .keyDown, event.flags.contains([.maskControl,.maskAlternate]),
-                   event.flags.intersection([.maskShift,.maskCommand]).isEmpty,
-                   Routing.shortcuts.prefix(2).contains(where: { $0.0 == Int(key) }),
-                   event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-                    app.home("")
-                    return nil
-                }
+                if c.escape(event) { return nil }
                 if (type == .keyUp || type == .flagsChanged) && c.localKeys.remove(key) != nil {
                     return Unmanaged.passUnretained(event)
                 }
+                // Modifiers pass here even during secure input. Keep them in line with the other keys.
+                if c.hidden, [.keyDown,.keyUp,.flagsChanged].contains(type) { return Unmanaged.passUnretained(event) }
                 if [.leftMouseUp,.rightMouseUp,.otherMouseUp].contains(type),
                    c.localButtons.remove(event.getIntegerValueField(.mouseEventButtonNumber)) != nil {
                     return Unmanaged.passUnretained(event)
@@ -102,9 +108,9 @@ final class Capture {
                 // The window server moves the pointer before any tap sees the event.
                 if [.mouseMoved,.leftMouseDragged,.rightMouseDragged,.otherMouseDragged].contains(type) {
                     CGWarpMouseCursorPosition(c.pointer)
-                    // After a warp macOS can freeze pointing devices for 0.25 seconds. The tap
-                    // is the only source of touch input, so end that at once.
-                    if c.touch { CGAssociateMouseAndMouseCursorPosition(1) }
+                    // After a warp macOS can freeze pointing devices for 0.25 seconds. Where the tap
+                    // is the only source of movement, end that at once.
+                    if c.touch || c.hidden { CGAssociateMouseAndMouseCursorPosition(1) }
                 }
                 return nil
             }, userInfo: nil) else { return false }
@@ -121,9 +127,8 @@ final class Capture {
             localKeys.insert(key)
         }
         localKeys.remove(57) // Caps Lock is latched, not a reliable physical down.
-        for (key, usage) in [(59,224),(62,228),(58,226),(61,230),
-                             (56,225),(60,229),(55,227),(54,231)] where localKeys.contains(CGKeyCode(key)) {
-            app.link?.routing.localModifiers.insert(Key(page: 7, usage: usage))
+        for code in Key.sides.keys where localKeys.contains(CGKeyCode(code)) {
+            app.link?.routing.localModifiers.insert(Key(virtual: code)!)
         }
     }
 
@@ -134,20 +139,57 @@ final class Capture {
         return CGEvent.tapIsEnabled(tap: tap)
     }
 
-    // Secure input alone says little. Ask macOS whether it still lets us read the keyboards.
-    var hidden: Bool {
+    // Secure input that began before KM Switch came to the front hides the keyboards until it ends, and
+    // with them any mouse that also claims to be a keyboard. Secure input alone says little, so try.
+    private var unreadable: Bool {
         guard IsSecureEventInputEnabled() else { return false }
         let value = UnsafeMutablePointer<Unmanaged<IOHIDValue>>.allocate(capacity: 1)
         defer { value.deallocate() }
         return letters.contains { IOHIDDeviceGetValue($0.key, $0.value, value) == kIOReturnNotPermitted }
     }
 
-    // Releases get lost while the keyboards are hidden. Mice stay readable and go on.
-    func letGo() {
-        for dev in letters.keys {
-            app.link?.routing.gone(UInt(bitPattern: Unmanaged.passUnretained(dev).toOpaque()),
-                                   ProcessInfo.processInfo.systemUptime)
+    // Then all input comes as events: the pointer through the tap, and keystrokes the way macOS hands
+    // them to the front program, which is us.
+    private(set) var hidden = false
+
+    func look() {
+        guard unreadable != hidden else { return }
+        hidden.toggle()
+        natural = Pointer.natural
+        // Neither way reports the releases of what the other one saw pressed.
+        let time = ProcessInfo.processInfo.systemUptime
+        for device in devices.map({ UInt(bitPattern: Unmanaged.passUnretained($0).toOpaque()) }) + [0, 1] {
+            app.link?.routing.gone(device, time)
         }
+        adopt()
+    }
+
+    func typed(_ event: NSEvent) {
+        let code = Int(event.keyCode)
+        guard let original = event.cgEvent, !escape(original), hidden, Pointer.real(original),
+              event.type == .flagsChanged || !event.isARepeat, let key = Key(virtual: code) else { return }
+        if code == 57 { // One event each time the lock changes.
+            take(1, key, 1)
+            take(1, key, 0)
+            return
+        }
+        let down = event.type == .flagsChanged ? event.modifierFlags.rawValue & Key.sides[code, default: 0] != 0
+                                               : event.type == .keyDown
+        if !down { localKeys.remove(CGKeyCode(code)) }
+        take(1, key, down ? 1 : 0)
+    }
+
+    private func take(_ device: UInt, _ key: Key, _ value: Int) {
+        guard app.returningUntil == nil, let link = app.link else { return }
+        if let n = link.routing.input(device, key, value, ProcessInfo.processInfo.systemUptime) {
+            if n < 2 {
+                // Let the tap swallow this same key-down first. Raw fallback
+                // still works if another tap consumed the CG event.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+                    if app.capture === self { app.home("") }
+                }
+            } else { app.choose(n) }
+        } else if link.routing.full { app.lost(ui("Input queue full")) }
     }
 
     // Discover through the manager, open only individually vetted physical devices.
@@ -163,7 +205,7 @@ final class Capture {
         IOHIDDeviceRegisterInputValueCallback(dev, { _,result,_,value in
             guard result == 0 else { app.lost(ui("Cannot read input")); return }
             let d = IOHIDElementGetDevice(IOHIDValueGetElement(value))
-            guard app.returningUntil == nil, let c = app.capture, let link = app.link, c.devices.contains(d),
+            guard app.returningUntil == nil, let c = app.capture, c.devices.contains(d),
                   IOHIDValueGetTimeStamp(value) >= c.began
             else { return }
             let e = IOHIDValueGetElement(value)
@@ -172,18 +214,10 @@ final class Capture {
             guard k.page == 7 && (4...255).contains(k.usage) || k.page == 9 && (1...8).contains(k.usage)
                     || k.page == 12 && (1...0x3ff).contains(k.usage) || k.motion,
                   !k.motion || IOHIDElementIsRelative(e), IOHIDValueGetLength(value) <= 4 else { return }
-            if c.touch && (k.page == 9 || k.page == 1 && k.usage != 56) { return }
+            // The tap supplies the pointer then, see point().
+            if k.page == 9 || k.motion, c.hidden || c.touch && ![56,568].contains(k.usage) { return }
             if app.sideButtons && k.page == 9 && (4...5).contains(k.usage) { return } // The tap has these.
-            let id = UInt(bitPattern: Unmanaged.passUnretained(d).toOpaque())
-            if let n = link.routing.input(id, k, IOHIDValueGetIntegerValue(value), ProcessInfo.processInfo.systemUptime) {
-                if n < 2 {
-                    // Let the tap swallow this same key-down first. Raw fallback
-                    // still works if another tap consumed the CG event.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
-                        if app.capture === c { app.home("") }
-                    }
-                } else { app.choose(n) }
-            } else if link.routing.full { app.lost(ui("Input queue full")) }
+            c.take(UInt(bitPattern: Unmanaged.passUnretained(d).toOpaque()), k, IOHIDValueGetIntegerValue(value))
         }, nil)
         IOHIDDeviceScheduleWithRunLoop(dev, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
     }
@@ -196,7 +230,7 @@ final class Capture {
         letters[gone] = nil
         app.link?.routing.gone(UInt(bitPattern: Unmanaged.passUnretained(gone).toOpaque()),
                                ProcessInfo.processInfo.systemUptime)
-        if touch && IOHIDDeviceConformsTo(gone, 1, 2) {
+        if (touch || hidden) && IOHIDDeviceConformsTo(gone, 1, 2) {
             // An unrelated wireless mouse can sleep during a trackpad drag.
             app.link?.routing.releaseButtons(ProcessInfo.processInfo.systemUptime,
                                              keeping: NSEvent.pressedMouseButtons)

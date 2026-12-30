@@ -23,7 +23,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var steps = 0
     // What to put back on return: the program that was in front and its input source.
     var before: NSRunningApplication?, source: TISInputSource?
-    var hidden: Double?, warned = false
+    var astray: Double?, quiet: UnsafeMutableRawPointer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -60,9 +60,11 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if RegisterEventHotKey(UInt32(shortcut.0), UInt32(controlKey | optionKey), id,
                                    GetApplicationEventTarget(), 0, &ref) != noErr { show(ui("Shortcut already in use")) }
         }
-        // Under secure input keystrokes pass by the tap and end up in the front program, here. Drop them.
+        // Under secure input keystrokes pass by the tap and end up in the front program, here.
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [unowned self] in
-            link == nil ? $0 : nil
+            guard link != nil else { return $0 }
+            capture?.typed($0)
+            return nil
         }
         let workspace = NSWorkspace.shared.notificationCenter
         for (name, change) in [(NSWorkspace.willSleepNotification, { self.asleep = true; self.home(ui("Sleeping")) }),
@@ -182,7 +184,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return text()
     }
 
-    func show(_ text: String, for seconds: Double = 2) {
+    func show(_ text: String) {
         banner?.orderOut(nil)
         let label = NSTextField(labelWithString: text)
         label.font = .systemFont(ofSize: 19, weight: .medium)
@@ -203,7 +205,7 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         p.orderFrontRegardless()
         banner = p
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { p.orderOut(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { p.orderOut(nil) }
     }
 
     // While input is elsewhere KM Switch is the front program. A password field here then loses the focus,
@@ -235,29 +237,28 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if old.isTerminated || !old.activate(options: []) { NSApp.hide(nil) } // macOS picks the next one.
     }
 
-    // Secure input that began before KM Switch came to the front does hide them, until it ends.
-    // Hold the keyboards for that long. True once it took too long, or if another program stays in
-    // front: keystrokes go there then.
-    func waits(_ now: Double) -> Bool {
-        guard let c = capture, c.hidden else {
-            guard hidden != nil else { return false }
-            leave() // Then the next time does not hide them.
-            capture?.adopt()
-            if warned { show(ui("Input → ") + names[slot]) }
-            (hidden, warned) = (nil, false)
+    // Under secure input macOS acts on its own shortcuts before the front program sees them, and the tap
+    // cannot stop that. The front program may turn them off, with every other program's.
+    func hush(_ on: Bool) {
+        if on, quiet == nil { quiet = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled)) }
+        if !on, let token = quiet {
+            PopSymbolicHotKeyMode(token)
+            quiet = nil
+        }
+    }
+
+    // While the keyboards are hidden, keystrokes go to the front program. True if that stays another one.
+    func strays(_ now: Double) -> Bool {
+        guard capture?.hidden == true, !NSApp.isActive else {
+            astray = nil
             return false
         }
-        guard let since = hidden else {
-            hidden = now
-            c.letGo()
+        guard let since = astray else {
+            astray = now
             leave()
             return false
         }
-        if !warned && now - since > 0.3 {
-            warned = true
-            show(ui("Another program is asking for a password"), for: 5)
-        }
-        return now - since > (NSApp.isActive ? 5 : 0.3)
+        return now - since > 0.3
     }
 
     func lost(_ reason: String) {
@@ -274,10 +275,9 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastReturn = ProcessInfo.processInfo.systemUptime
         timer?.invalidate()
         let old = capture, stream = link
-        capture = nil
-        link = nil
-        (hidden, warned) = (nil, false)
+        (capture, link, astray) = (nil, nil, nil)
         old?.stop()
+        hush(false)
         comeBack()
         watchdog?.cancel()
         watchdog = nil
@@ -391,7 +391,13 @@ final class Switcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         watchdog?.schedule(deadline: .now() + 2)
-        if waits(now) { home(ui("Another program is asking for a password")); return }
+        hush(capture != nil && NSApp.isActive) // Our own shortcuts still work until then.
+        capture?.look()
+        if strays(now) {
+            let name = NSWorkspace.shared.frontmostApplication?.localizedName ?? "macOS"
+            home(String(format: ui("“%@” is asking for a password"), name))
+            return
+        }
         if now - checked > 0.25 {
             checked = now
             capture?.checkSurface()
